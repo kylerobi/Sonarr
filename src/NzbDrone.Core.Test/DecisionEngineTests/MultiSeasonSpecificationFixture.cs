@@ -3,8 +3,10 @@ using System.Linq;
 using FizzWare.NBuilder;
 using FluentAssertions;
 using NUnit.Framework;
+using NzbDrone.Core.Configuration;
 using NzbDrone.Core.DecisionEngine;
 using NzbDrone.Core.DecisionEngine.Specifications;
+using NzbDrone.Core.Indexers;
 using NzbDrone.Core.IndexerSearch.Definitions;
 using NzbDrone.Core.Parser.Model;
 using NzbDrone.Core.Test.Framework;
@@ -55,6 +57,24 @@ namespace NzbDrone.Core.Test.DecisionEngineTests
 
             decision.Accepted.Should().BeFalse();
             decision.Reason.Should().Be(DownloadRejectionReason.MultiSeason);
+        }
+
+        [Test]
+        public void should_return_true_for_a_multi_season_torrent_when_partial_packs_are_enabled()
+        {
+            Mocker.GetMock<IConfigService>().SetupGet(c => c.PartialMultiSeasonPacks).Returns(true);
+            _remoteEpisode.Release.DownloadProtocol = DownloadProtocol.Torrent;
+
+            Subject.IsSatisfiedBy(_remoteEpisode, new()).Accepted.Should().BeTrue();
+        }
+
+        [Test]
+        public void should_return_false_for_a_multi_season_usenet_release_when_partial_packs_are_enabled()
+        {
+            Mocker.GetMock<IConfigService>().SetupGet(c => c.PartialMultiSeasonPacks).Returns(true);
+            _remoteEpisode.Release.DownloadProtocol = DownloadProtocol.Usenet;
+
+            Subject.IsSatisfiedBy(_remoteEpisode, new()).Accepted.Should().BeFalse();
         }
 
         [Test]

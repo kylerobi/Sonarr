@@ -9,6 +9,7 @@ using NzbDrone.Common.Http;
 using NzbDrone.Common.Instrumentation.Extensions;
 using NzbDrone.Common.TPL;
 using NzbDrone.Core.Download.Clients;
+using NzbDrone.Core.Download.PartialPacks;
 using NzbDrone.Core.Exceptions;
 using NzbDrone.Core.Indexers;
 using NzbDrone.Core.Messaging.Events;
@@ -30,6 +31,7 @@ namespace NzbDrone.Core.Download
         private readonly IRateLimitService _rateLimitService;
         private readonly IEventAggregator _eventAggregator;
         private readonly ISeedConfigProvider _seedConfigProvider;
+        private readonly IPartialPackService _partialPackService;
         private readonly Logger _logger;
 
         public DownloadService(IProvideDownloadClient downloadClientProvider,
@@ -39,6 +41,7 @@ namespace NzbDrone.Core.Download
                                IRateLimitService rateLimitService,
                                IEventAggregator eventAggregator,
                                ISeedConfigProvider seedConfigProvider,
+                               IPartialPackService partialPackService,
                                Logger logger)
         {
             _downloadClientProvider = downloadClientProvider;
@@ -48,6 +51,7 @@ namespace NzbDrone.Core.Download
             _rateLimitService = rateLimitService;
             _eventAggregator = eventAggregator;
             _seedConfigProvider = seedConfigProvider;
+            _partialPackService = partialPackService;
             _logger = logger;
         }
 
@@ -201,10 +205,37 @@ namespace NzbDrone.Core.Download
             if (downloadClientId.IsNotNullOrWhiteSpace())
             {
                 episodeGrabbedEvent.DownloadId = downloadClientId;
+                await SelectWantedFiles(remoteEpisode, downloadClient, downloadClientId);
             }
 
             _logger.ProgressInfo("Report sent to {0}. Indexer {1}. {2}", downloadClient.Definition.Name, remoteEpisode.Release.Indexer, downloadTitle);
             _eventAggregator.PublishEvent(episodeGrabbedEvent);
+        }
+
+        private async Task SelectWantedFiles(RemoteEpisode remoteEpisode, IDownloadClient downloadClient, string downloadId)
+        {
+            if (!remoteEpisode.IsPartialPack || downloadClient is not ISelectTorrentFiles)
+            {
+                return;
+            }
+
+            // Magnets don't have a file list yet, those are handled on queue refresh
+            for (var attempt = 0; attempt < 3; attempt++)
+            {
+                try
+                {
+                    if (_partialPackService.ApplyFileSelection(downloadClient, downloadId, remoteEpisode))
+                    {
+                        return;
+                    }
+                }
+                catch (Exception ex)
+                {
+                    _logger.Debug(ex, "Couldn't select the wanted files of {0} yet", remoteEpisode.Release.Title);
+                }
+
+                await Task.Delay(500);
+            }
         }
     }
 }

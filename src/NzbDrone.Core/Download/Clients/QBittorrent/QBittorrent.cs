@@ -10,6 +10,7 @@ using NzbDrone.Common.Extensions;
 using NzbDrone.Common.Http;
 using NzbDrone.Core.Blocklisting;
 using NzbDrone.Core.Configuration;
+using NzbDrone.Core.Download.PartialPacks;
 using NzbDrone.Core.Exceptions;
 using NzbDrone.Core.Localization;
 using NzbDrone.Core.MediaFiles.TorrentInfo;
@@ -20,7 +21,7 @@ using NzbDrone.Core.Validation;
 
 namespace NzbDrone.Core.Download.Clients.QBittorrent
 {
-    public class QBittorrent : TorrentClientBase<QBittorrentSettings>
+    public class QBittorrent : TorrentClientBase<QBittorrentSettings>, ISelectTorrentFiles
     {
         private readonly IQBittorrentProxySelector _proxySelector;
         private readonly ICached<SeedingTimeCacheEntry> _seedingTimeCache;
@@ -88,7 +89,16 @@ namespace NzbDrone.Core.Download.Clients.QBittorrent
 
             try
             {
-                Proxy.AddTorrentFromUrl(magnetLink, addHasSetShareLimits && setShareLimits ? remoteEpisode.SeedConfiguration : null, Settings);
+                if (remoteEpisode.IsPartialPack)
+                {
+                    // Started once the wanted files are selected
+                    Proxy.AddTorrentFromUrlForFileSelection(magnetLink, addHasSetShareLimits && setShareLimits ? remoteEpisode.SeedConfiguration : null, Settings);
+                    forceStart = false;
+                }
+                else
+                {
+                    Proxy.AddTorrentFromUrl(magnetLink, addHasSetShareLimits && setShareLimits ? remoteEpisode.SeedConfiguration : null, Settings);
+                }
             }
             catch (DownloadClientException ex) when (ex.InnerException is HttpException httpException && httpException.Response.StatusCode is HttpStatusCode.Conflict)
             {
@@ -162,9 +172,26 @@ namespace NzbDrone.Core.Download.Clients.QBittorrent
             var moveToTop = (isRecentEpisode && Settings.RecentTvPriority == (int)QBittorrentPriority.First) || (!isRecentEpisode && Settings.OlderTvPriority == (int)QBittorrentPriority.First);
             var forceStart = (QBittorrentState)Settings.InitialState == QBittorrentState.ForceStart;
 
+            // Pack already in the client, enable more files instead
+            if (remoteEpisode.IsPartialPack && hash.IsNotNullOrWhiteSpace() && Proxy.GetTorrent(hash.ToLower(), Settings) != null)
+            {
+                _logger.Debug("{0} is already in qBittorrent, its wanted files are turned on", remoteEpisode.Release.Title);
+
+                return hash;
+            }
+
             try
             {
-                Proxy.AddTorrentFromFile(filename, fileContent, addHasSetShareLimits ? remoteEpisode.SeedConfiguration : null, Settings);
+                if (remoteEpisode.IsPartialPack)
+                {
+                    // Started once the wanted files are selected
+                    Proxy.AddTorrentFromFileForFileSelection(filename, fileContent, addHasSetShareLimits ? remoteEpisode.SeedConfiguration : null, Settings);
+                    forceStart = false;
+                }
+                else
+                {
+                    Proxy.AddTorrentFromFile(filename, fileContent, addHasSetShareLimits ? remoteEpisode.SeedConfiguration : null, Settings);
+                }
             }
             catch (DownloadClientException ex) when (ex.InnerException is HttpException httpException && httpException.Response.StatusCode is HttpStatusCode.Conflict)
             {
@@ -399,6 +426,117 @@ namespace NzbDrone.Core.Download.Clients.QBittorrent
                             RelativePath = f.Name
                         })
                         .ToList();
+        }
+
+        public const string PartialDownloadTag = "sonarr-partial";
+
+        public List<TorrentFileSelection> GetTorrentFileSelection(string downloadId)
+        {
+            return Proxy.GetTorrentFiles(downloadId.ToLower(), Settings)
+                        .Select((f, position) => new TorrentFileSelection
+                        {
+                            Index = f.Index ?? position,
+                            RelativePath = f.Name,
+                            Size = f.Size,
+                            Progress = f.Progress,
+                            Wanted = f.Priority != 0
+                        })
+                        .ToList();
+        }
+
+        public void SetTorrentFilesWanted(string downloadId, IReadOnlyCollection<int> fileIndexes, bool wanted)
+        {
+            if (fileIndexes.Count == 0)
+            {
+                return;
+            }
+
+            Proxy.SetFilePriority(downloadId.ToLower(), fileIndexes, wanted ? 1 : 0, Settings);
+        }
+
+        public bool IsTorrentFileSelectionApplied(string downloadId)
+        {
+            var torrent = Proxy.GetTorrent(downloadId.ToLower(), Settings);
+
+            return torrent?.Tags != null &&
+                   torrent.Tags.Split(',').Any(t => t.Trim().Equals(PartialDownloadTag, StringComparison.OrdinalIgnoreCase));
+        }
+
+        public void MarkTorrentFileSelectionApplied(string downloadId)
+        {
+            Proxy.AddTags(downloadId.ToLower(), new[] { PartialDownloadTag }, Settings);
+        }
+
+        public const string ChooseFilesTag = "sonarr-choose-files";
+
+        public void PauseTorrentForFileChoice(string downloadId)
+        {
+            var hash = downloadId.ToLower();
+
+            Proxy.AddTags(hash, new[] { PartialDownloadTag, ChooseFilesTag }, Settings);
+            Proxy.PauseTorrent(hash, Settings);
+        }
+
+        public bool IsWaitingForFileChoice(string downloadId)
+        {
+            var torrent = Proxy.GetTorrent(downloadId.ToLower(), Settings);
+
+            return torrent?.Tags != null &&
+                   torrent.Tags.Split(',').Any(t => t.Trim().Equals(ChooseFilesTag, StringComparison.OrdinalIgnoreCase));
+        }
+
+        public void ContinueTorrent(string downloadId)
+        {
+            var hash = downloadId.ToLower();
+            var torrent = Proxy.GetTorrent(hash, Settings);
+
+            if (torrent == null)
+            {
+                throw new DownloadClientException("Torrent {0} isn't in qBittorrent", downloadId);
+            }
+
+            // Move back from the post-import category
+            if (Settings.TvCategory.IsNotNullOrWhiteSpace() && torrent.Category != Settings.TvCategory)
+            {
+                Proxy.SetTorrentLabel(hash, Settings.TvCategory, Settings);
+            }
+
+            if (torrent.State is "pausedUP" or "stoppedUP" or "pausedDL" or "stoppedDL")
+            {
+                Proxy.StartTorrent(hash, Settings);
+            }
+        }
+
+        public void SeedWhatWasDownloaded(string downloadId)
+        {
+            var hash = downloadId.ToLower();
+            var notStarted = GetTorrentFileSelection(downloadId).Where(f => f.Wanted && f.Progress <= 0).Select(f => f.Index).ToList();
+
+            if (notStarted.Any())
+            {
+                Proxy.SetFilePriority(hash, notStarted, 0, Settings);
+            }
+
+            Proxy.RemoveTags(hash, new[] { ChooseFilesTag }, Settings);
+            Proxy.StartTorrent(hash, Settings);
+        }
+
+        public void StartAfterFileSelection(string downloadId)
+        {
+            var hash = downloadId.ToLower();
+
+            switch ((QBittorrentState)Settings.InitialState)
+            {
+                case QBittorrentState.Stop:
+                    return;
+                case QBittorrentState.ForceStart:
+                    Proxy.SetForceStart(hash, true, Settings);
+                    return;
+                default:
+                    // Torrent may still be checking after being added
+                    Proxy.StartTorrent(hash, Settings);
+                    return;
+            }
         }
 
         public override DownloadClientItem GetImportItem(DownloadClientItem item, DownloadClientItem previousImportAttempt)

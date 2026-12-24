@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Net;
 using NLog;
 using NzbDrone.Common.Cache;
@@ -145,11 +146,24 @@ namespace NzbDrone.Core.Download.Clients.QBittorrent
 
         public void AddTorrentFromUrl(string torrentUrl, TorrentSeedConfiguration seedConfiguration, QBittorrentSettings settings)
         {
+            AddTorrentFromUrl(torrentUrl, seedConfiguration, settings, false);
+        }
+
+        public void AddTorrentFromUrlForFileSelection(string torrentUrl, TorrentSeedConfiguration seedConfiguration, QBittorrentSettings settings)
+        {
+            AddTorrentFromUrl(torrentUrl, seedConfiguration, settings, true);
+        }
+
+        private void AddTorrentFromUrl(string torrentUrl, TorrentSeedConfiguration seedConfiguration, QBittorrentSettings settings, bool forFileSelection)
+        {
             var request = BuildRequest(settings).Resource("/api/v2/torrents/add")
                                                 .Post()
                                                 .AddFormParameter("urls", torrentUrl);
 
-            AddTorrentDownloadFormParameters(request, settings);
+            // Magnets stop once metadata is received (qBittorrent 4.5+)
+            var stopAfterMetadata = forFileSelection && GetApiVersion(settings) >= new Version(2, 8, 15);
+
+            AddTorrentDownloadFormParameters(request, settings, stopAfterMetadata ? HoldState.StopAfterMetadata : HoldState.None);
 
             if (seedConfiguration != null)
             {
@@ -167,11 +181,21 @@ namespace NzbDrone.Core.Download.Clients.QBittorrent
 
         public void AddTorrentFromFile(string fileName, byte[] fileContent, TorrentSeedConfiguration seedConfiguration, QBittorrentSettings settings)
         {
+            AddTorrentFromFile(fileName, fileContent, seedConfiguration, settings, false);
+        }
+
+        public void AddTorrentFromFileForFileSelection(string fileName, byte[] fileContent, TorrentSeedConfiguration seedConfiguration, QBittorrentSettings settings)
+        {
+            AddTorrentFromFile(fileName, fileContent, seedConfiguration, settings, true);
+        }
+
+        private void AddTorrentFromFile(string fileName, byte[] fileContent, TorrentSeedConfiguration seedConfiguration, QBittorrentSettings settings, bool forFileSelection)
+        {
             var request = BuildRequest(settings).Resource("/api/v2/torrents/add")
                                                 .Post()
                                                 .AddFormUpload("torrents", fileName, fileContent);
 
-            AddTorrentDownloadFormParameters(request, settings);
+            AddTorrentDownloadFormParameters(request, settings, forFileSelection ? HoldState.Stopped : HoldState.None);
 
             if (seedConfiguration != null)
             {
@@ -258,16 +282,32 @@ namespace NzbDrone.Core.Download.Clients.QBittorrent
             return "seedingTimeLimit";
         }
 
-        private void AddTorrentDownloadFormParameters(HttpRequestBuilder request, QBittorrentSettings settings)
+        private enum HoldState
+        {
+            None,
+            Stopped,
+            StopAfterMetadata
+        }
+
+        private void AddTorrentDownloadFormParameters(HttpRequestBuilder request, QBittorrentSettings settings, HoldState hold = HoldState.None)
         {
             if (settings.TvCategory.IsNotNullOrWhiteSpace())
             {
                 request.AddFormParameter("category", settings.TvCategory);
             }
 
-            // Avoid extraneous API version check if initial state is ForceStart
-            if ((QBittorrentState)settings.InitialState is QBittorrentState.Start or QBittorrentState.Stop)
+            if (hold == HoldState.Stopped)
             {
+                request.AddFormParameter(GetApiVersion(settings) >= new Version(2, 11, 0) ? "stopped" : "paused", true);
+            }
+            else if (hold == HoldState.StopAfterMetadata)
+            {
+                request.AddFormParameter(GetApiVersion(settings) >= new Version(2, 11, 0) ? "stopped" : "paused", false);
+                request.AddFormParameter("stopCondition", "MetadataReceived");
+            }
+            else if ((QBittorrentState)settings.InitialState is QBittorrentState.Start or QBittorrentState.Stop)
+            {
+                // Avoid extraneous API version check if initial state is ForceStart
                 var stoppedParameterName = GetApiVersion(settings) >= new Version(2, 11, 0) ? "stopped" : "paused";
 
                 // Note: ForceStart is handled by separate api call
@@ -362,6 +402,53 @@ namespace NzbDrone.Core.Download.Clients.QBittorrent
                 .Post()
                 .AddFormParameter("hashes", hash)
                 .AddFormParameter("tags", string.Join(",", tags));
+            ProcessRequest(request, settings);
+        }
+
+        public void RemoveTags(string hash, IEnumerable<string> tags, QBittorrentSettings settings)
+        {
+            var request = BuildRequest(settings).Resource("/api/v2/torrents/removeTags")
+                .Post()
+                .AddFormParameter("hashes", hash)
+                .AddFormParameter("tags", string.Join(",", tags));
+            ProcessRequest(request, settings);
+        }
+
+        public void SetFilePriority(string hash, IEnumerable<int> fileIndexes, int priority, QBittorrentSettings settings)
+        {
+            var request = BuildRequest(settings).Resource("/api/v2/torrents/filePrio")
+                .Post()
+                .AddFormParameter("hash", hash)
+                .AddFormParameter("id", string.Join("|", fileIndexes))
+                .AddFormParameter("priority", priority);
+            ProcessRequest(request, settings);
+        }
+
+        public QBittorrentTorrent GetTorrent(string hash, QBittorrentSettings settings)
+        {
+            var request = BuildRequest(settings).Resource("/api/v2/torrents/info")
+                .AddQueryParam("hashes", hash);
+
+            return ProcessRequest<List<QBittorrentTorrent>>(request, settings).FirstOrDefault();
+        }
+
+        public void StartTorrent(string hash, QBittorrentSettings settings)
+        {
+            // qBittorrent 5 (api 2.11) renamed resume to start
+            var action = GetApiVersion(settings) >= new Version(2, 11) ? "start" : "resume";
+            var request = BuildRequest(settings).Resource($"/api/v2/torrents/{action}")
+                .Post()
+                .AddFormParameter("hashes", hash);
+            ProcessRequest(request, settings);
+        }
+
+        public void PauseTorrent(string hash, QBittorrentSettings settings)
+        {
+            // qBittorrent 5 (api 2.11) renamed pause to stop
+            var action = GetApiVersion(settings) >= new Version(2, 11) ? "stop" : "pause";
+            var request = BuildRequest(settings).Resource($"/api/v2/torrents/{action}")
+                .Post()
+                .AddFormParameter("hashes", hash);
             ProcessRequest(request, settings);
         }
 

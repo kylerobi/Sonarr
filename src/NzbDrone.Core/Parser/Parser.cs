@@ -561,6 +561,11 @@ namespace NzbDrone.Core.Parser
         private static readonly Regex PunctuationRegex = new Regex(@"[^\w\s]", RegexOptions.Compiled);
         private static readonly Regex ArticleWordRegex = new Regex(@"^(a|an|the)\s", RegexOptions.IgnoreCase | RegexOptions.Compiled);
         private static readonly Regex SpecialEpisodeWordRegex = new Regex(@"\b(part|special|edition|christmas)\b\s?", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        // Complete series without season numbers, ie: Show.Complete.Series.1080p
+        private static readonly Regex CompleteSeriesRegex = new Regex(@"^(?<title>.+?)[-_. ]+[\(\[\{]?(?:the[-_. ]+)?(?:(?:complete|full|entire|total)(?:[-_. ]+(?:tv|series|show))*[-_. ]+(?:series|serie|show|collection|seasons?|boxset|box[-_. ]?set|run|saga|anthology)|all[-_. ]+seasons|int[ée]grale|serie[-_. ]completa|komplette?[-_. ]serie|box[-_. ]?set|boxset)(?![a-z0-9])",
+                                                                RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
         private static readonly Regex DuplicateSpacesRegex = new Regex(@"\s{2,}", RegexOptions.Compiled);
         private static readonly Regex SeasonFolderRegex = new Regex(@"^(?:S|Season|Saison|Series|Stagione|Sezon)[-_. ]*(?<season>(?<!\d+)\d{1,4}(?!\d+))(?:[_. ]+(?!\d+)|$)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
         private static readonly Regex SimpleEpisodeNumberRegex = new Regex(@"^[ex]?(?<episode>(?<!\d+)\d{1,3}(?!\d+))(?:[ex-](?<episode>(?<!\d+)\d{1,3}(?!\d+)))?(?:[_. ](?!\d+)(?<remaining>.+)|$)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
@@ -844,8 +849,82 @@ namespace NzbDrone.Core.Parser
                 }
             }
 
+            var completeSeries = ParseCompleteSeriesTitle(title);
+
+            if (completeSeries != null)
+            {
+                return completeSeries;
+            }
+
             Logger.Debug("Unable to parse {0}", title);
             return null;
+        }
+
+        private static ParsedEpisodeInfo ParseCompleteSeriesTitle(string title)
+        {
+            try
+            {
+                if (!ValidateBeforeParsing(title))
+                {
+                    return null;
+                }
+
+                var releaseTitle = FileExtensions.RemoveFileExtension(title).Replace("【", "[").Replace("】", "]");
+                var simpleTitle = SimpleTitleRegex.Replace(releaseTitle);
+
+                simpleTitle = ParserCommon.WebsitePrefixRegex.Replace(simpleTitle);
+                simpleTitle = ParserCommon.WebsitePostfixRegex.Replace(simpleTitle);
+                simpleTitle = ParserCommon.CleanTorrentSuffixRegex.Replace(simpleTitle);
+
+                var match = CompleteSeriesRegex.Match(simpleTitle);
+
+                if (!match.Success)
+                {
+                    return null;
+                }
+
+                var seriesTitle = match.Groups["title"].Value.Replace('.', ' ').Replace('_', ' ');
+                seriesTitle = RequestInfoRegex.Replace(seriesTitle, "").Trim(' ', '-', '(', '[', '{');
+                seriesTitle = DuplicateSpacesRegex.Replace(seriesTitle, " ");
+
+                if (seriesTitle.IsNullOrWhiteSpace())
+                {
+                    return null;
+                }
+
+                var titleInfo = new SeriesTitleInfo { Title = seriesTitle, TitleWithoutYear = seriesTitle };
+                var yearMatch = YearInTitleRegex.Match(seriesTitle);
+
+                if (yearMatch.Success)
+                {
+                    titleInfo.TitleWithoutYear = yearMatch.Groups["title"].Value;
+                    titleInfo.Year = Convert.ToInt32(yearMatch.Groups["year"].Value);
+                }
+
+                var tokens = simpleTitle.Substring(match.Index + match.Length);
+
+                var result = new ParsedEpisodeInfo
+                {
+                    ReleaseTitle = releaseTitle,
+                    SeriesTitle = seriesTitle,
+                    SeriesTitleInfo = titleInfo,
+                    FullSeason = true,
+                    IsCompleteSeries = true,
+                    ReleaseTokens = tokens,
+                    Languages = LanguageParser.ParseLanguages(tokens),
+                    Quality = QualityParser.ParseQuality(title),
+                    ReleaseGroup = ReleaseGroupParser.ParseReleaseGroup(releaseTitle)
+                };
+
+                Logger.Debug("Complete series parse. {0}", result);
+
+                return result;
+            }
+            catch (Exception ex)
+            {
+                Logger.Debug(ex, "Unable to parse {0} as a complete series", title);
+                return null;
+            }
         }
 
         public static ParsedEpisodeInfo ParseSeasonTitle(string title)

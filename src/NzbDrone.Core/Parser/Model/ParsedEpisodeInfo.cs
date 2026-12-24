@@ -21,7 +21,8 @@ namespace NzbDrone.Core.Parser.Model
         public List<Language> Languages { get; set; }
         public bool FullSeason { get; set; }
         public bool IsPartialSeason { get; set; }
-        public bool IsMultiSeason => SeasonNumbers.Count > 1;
+        public bool IsCompleteSeries { get; set; }
+        public bool IsMultiSeason => SeasonNumbers.Count > 1 || IsCompleteSeries;
         public bool IsSeasonExtra { get; set; }
         public bool IsSeasonTitle { get; set; }
         public bool IsSplitEpisode { get; set; }
@@ -125,7 +126,7 @@ namespace NzbDrone.Core.Parser.Model
             }
             else if (FullSeason)
             {
-                episodeString = SeasonNumbers.Any() ? SeasonNumbersFormatter.Format(SeasonNumbers, "00") : "[Unknown Season]";
+                episodeString = SeasonNumbers.Any() ? SeasonNumbersFormatter.Format(SeasonNumbers, "00") : IsCompleteSeries ? "[Complete Series]" : "[Unknown Season]";
             }
             else if (EpisodeNumbers != null && EpisodeNumbers.Any())
             {

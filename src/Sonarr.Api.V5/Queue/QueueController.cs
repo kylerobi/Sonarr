@@ -7,6 +7,7 @@ using NzbDrone.Core.Blocklisting;
 using NzbDrone.Core.Datastore;
 using NzbDrone.Core.Datastore.Events;
 using NzbDrone.Core.Download;
+using NzbDrone.Core.Download.PartialPacks;
 using NzbDrone.Core.Download.Pending;
 using NzbDrone.Core.Download.TrackedDownloads;
 using NzbDrone.Core.Indexers;
@@ -34,6 +35,7 @@ namespace Sonarr.Api.V5.Queue
         private readonly IIgnoredDownloadService _ignoredDownloadService;
         private readonly IProvideDownloadClient _downloadClientProvider;
         private readonly IBlocklistService _blocklistService;
+        private readonly IPartialPackService _partialPackService;
 
         public QueueController(IBroadcastSignalRMessage broadcastSignalRMessage,
                            IQueueService queueService,
@@ -43,7 +45,8 @@ namespace Sonarr.Api.V5.Queue
                            IFailedDownloadService failedDownloadService,
                            IIgnoredDownloadService ignoredDownloadService,
                            IProvideDownloadClient downloadClientProvider,
-                           IBlocklistService blocklistService)
+                           IBlocklistService blocklistService,
+                           IPartialPackService partialPackService)
             : base(broadcastSignalRMessage)
         {
             _queueService = queueService;
@@ -54,6 +57,7 @@ namespace Sonarr.Api.V5.Queue
             _ignoredDownloadService = ignoredDownloadService;
             _downloadClientProvider = downloadClientProvider;
             _blocklistService = blocklistService;
+            _partialPackService = partialPackService;
         }
 
         [NonAction]
@@ -361,7 +365,18 @@ namespace Sonarr.Api.V5.Queue
                     throw new BadRequestException();
                 }
 
-                downloadClient.RemoveItem(trackedDownload.DownloadItem, true);
+                // Keep partially downloaded packs in the client
+                if (_partialPackService.KeepFailedPack(trackedDownload))
+                {
+                    if (!blocklist)
+                    {
+                        _ignoredDownloadService.IgnoreDownload(trackedDownload);
+                    }
+                }
+                else
+                {
+                    downloadClient.RemoveItem(trackedDownload.DownloadItem, true);
+                }
             }
             else if (removalMethod == QueueRemovalMethod.ChangeCategory)
             {

@@ -250,7 +250,12 @@ namespace NzbDrone.Core.Parser
                     sceneSource = false;
                 }
 
-                if (remoteEpisode.MappedSeasonNumber.HasValue &&
+                if (parsedEpisodeInfo.IsCompleteSeries)
+                {
+                    // Complete series, all regular seasons
+                    remoteEpisode.Episodes = _episodeService.GetEpisodeBySeries(series.Id).Where(e => e.SeasonNumber > 0).ToList();
+                }
+                else if (remoteEpisode.MappedSeasonNumber.HasValue &&
                     ValidateParsedEpisodeInfo.ValidateForSeriesType(parsedEpisodeInfo, series))
                 {
                     remoteEpisode.Episodes = GetEpisodes(parsedEpisodeInfo, series, remoteEpisode.MappedSeasonNumber.Value, sceneSource, searchCriteria);

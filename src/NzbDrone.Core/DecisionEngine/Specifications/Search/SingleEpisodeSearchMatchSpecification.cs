@@ -46,8 +46,8 @@ namespace NzbDrone.Core.DecisionEngine.Specifications.Search
         {
             var seasonNumbers = remoteEpisode.ParsedEpisodeInfo.SeasonNumbers;
 
-            var seasonMatches = seasonNumbers.Count > 0
-                ? seasonNumbers.Contains(singleEpisodeSpec.SeasonNumber)
+            var seasonMatches = remoteEpisode.ParsedEpisodeInfo.IsCompleteSeries || seasonNumbers.Count > 0
+                ? remoteEpisode.ParsedEpisodeInfo.IsCompleteSeries || seasonNumbers.Contains(singleEpisodeSpec.SeasonNumber)
                 : singleEpisodeSpec.SeasonNumber == remoteEpisode.MappedSeasonNumber;
 
             if (!seasonMatches)

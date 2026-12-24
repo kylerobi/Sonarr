@@ -36,7 +36,8 @@ namespace NzbDrone.Core.Indexers.Torznab
             {
                 Definition = Definition,
                 PageSize = PageSize,
-                Settings = Settings
+                Settings = Settings,
+                SupportsMultiSeasonPackSearch = true
             };
         }
 

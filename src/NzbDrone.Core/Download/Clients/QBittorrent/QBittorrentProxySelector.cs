@@ -20,6 +20,11 @@ namespace NzbDrone.Core.Download.Clients.QBittorrent
         void AddTorrentFromUrl(string torrentUrl, TorrentSeedConfiguration seedConfiguration, QBittorrentSettings settings);
         void AddTorrentFromFile(string fileName, byte[] fileContent, TorrentSeedConfiguration seedConfiguration, QBittorrentSettings settings);
 
+        // Add without downloading so files can be selected first,
+        // magnets fetch metadata first when supported
+        void AddTorrentFromUrlForFileSelection(string torrentUrl, TorrentSeedConfiguration seedConfiguration, QBittorrentSettings settings);
+        void AddTorrentFromFileForFileSelection(string fileName, byte[] fileContent, TorrentSeedConfiguration seedConfiguration, QBittorrentSettings settings);
+
         void RemoveTorrent(string hash, bool removeData, QBittorrentSettings settings);
         void SetTorrentLabel(string hash, string label, QBittorrentSettings settings);
         void AddLabel(string label, QBittorrentSettings settings);
@@ -28,6 +33,11 @@ namespace NzbDrone.Core.Download.Clients.QBittorrent
         void MoveTorrentToTopInQueue(string hash, QBittorrentSettings settings);
         void SetForceStart(string hash, bool enabled, QBittorrentSettings settings);
         void AddTags(string hash, IEnumerable<string> tags, QBittorrentSettings settings);
+        void RemoveTags(string hash, IEnumerable<string> tags, QBittorrentSettings settings);
+        void SetFilePriority(string hash, IEnumerable<int> fileIndexes, int priority, QBittorrentSettings settings);
+        QBittorrentTorrent GetTorrent(string hash, QBittorrentSettings settings);
+        void StartTorrent(string hash, QBittorrentSettings settings);
+        void PauseTorrent(string hash, QBittorrentSettings settings);
     }
 
     public interface IQBittorrentProxySelector

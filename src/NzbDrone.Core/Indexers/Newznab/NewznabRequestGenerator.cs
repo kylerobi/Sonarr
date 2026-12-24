@@ -19,6 +19,8 @@ namespace NzbDrone.Core.Indexers.Newznab
 
         public ProviderDefinition Definition { get; set; }
         public int MaxPages { get; set; }
+
+        public bool SupportsMultiSeasonPackSearch { get; set; }
         public int PageSize { get; set; }
         public NewznabSettings Settings { get; set; }
 
@@ -231,6 +233,13 @@ namespace NzbDrone.Core.Indexers.Newznab
 
             var categories = GetSearchCategories(searchCriteria);
 
+            if (searchCriteria.MultiSeasonPackQueriesOnly)
+            {
+                AddMultiSeasonPackRequests(pageableRequests, categories, searchCriteria);
+
+                return pageableRequests;
+            }
+
             if (searchCriteria.SearchMode.HasFlag(SearchMode.SearchID) || searchCriteria.SearchMode == SearchMode.Default)
             {
                 AddTvIdPageableRequests(pageableRequests,
@@ -246,6 +255,8 @@ namespace NzbDrone.Core.Indexers.Newznab
                     searchCriteria,
                     $"&season={NewznabifySeasonNumber(searchCriteria.SeasonNumber)}&ep={searchCriteria.EpisodeNumber}");
             }
+
+            AddMultiSeasonPackRequests(pageableRequests, categories, searchCriteria);
 
             pageableRequests.AddTier();
 
@@ -278,6 +289,13 @@ namespace NzbDrone.Core.Indexers.Newznab
                 return pageableRequests;
             }
 
+            if (searchCriteria.MultiSeasonPackQueriesOnly)
+            {
+                AddMultiSeasonPackRequests(pageableRequests, Settings.Categories, searchCriteria);
+
+                return pageableRequests;
+            }
+
             if (searchCriteria.SearchMode.HasFlag(SearchMode.SearchID) || searchCriteria.SearchMode == SearchMode.Default)
             {
                 AddTvIdPageableRequests(pageableRequests,
@@ -293,6 +311,8 @@ namespace NzbDrone.Core.Indexers.Newznab
                     searchCriteria,
                     $"&season={NewznabifySeasonNumber(searchCriteria.SeasonNumber)}");
             }
+
+            AddMultiSeasonPackRequests(pageableRequests, Settings.Categories, searchCriteria);
 
             pageableRequests.AddTier();
 
@@ -587,6 +607,44 @@ namespace NzbDrone.Core.Indexers.Newznab
                         "tvsearch",
                         $"&tmdbid={searchCriteria.Series.TmdbId}{parameters}"));
                 }
+            }
+        }
+
+        private void AddMultiSeasonPackRequests(IndexerPageableRequestChain chain, IEnumerable<int> categories, SearchCriteriaBase searchCriteria)
+        {
+            if (!SupportsMultiSeasonPackSearch || !searchCriteria.SearchForMultiSeasonPacks)
+            {
+                return;
+            }
+
+            // Season queries often miss packs, search the series and "<title> complete"
+            var maxPages = MaxPages;
+            MaxPages = 1;
+
+            try
+            {
+                if (SupportsTvIdSearches && (searchCriteria.SearchMode.HasFlag(SearchMode.SearchID) || searchCriteria.SearchMode == SearchMode.Default))
+                {
+                    AddTvIdPageableRequests(chain, categories, searchCriteria, "");
+                }
+                else if (SupportsTvTextSearches)
+                {
+                    AddTitlePageableRequests(chain, categories, searchCriteria, "");
+                }
+
+                if (SupportsTvQuerySearch)
+                {
+                    var queryTitles = TvTextSearchEngine == "raw" ? searchCriteria.AllSceneTitles : searchCriteria.CleanSceneTitles;
+
+                    foreach (var queryTitle in queryTitles)
+                    {
+                        chain.Add(GetPagedRequests(MaxPages, categories, "tvsearch", $"&q={NewsnabifyTitle(queryTitle + " complete")}"));
+                    }
+                }
+            }
+            finally
+            {
+                MaxPages = maxPages;
             }
         }
 

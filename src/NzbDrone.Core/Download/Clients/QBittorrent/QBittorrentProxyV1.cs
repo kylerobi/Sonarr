@@ -133,6 +133,17 @@ namespace NzbDrone.Core.Download.Clients.QBittorrent
 
         public void AddTorrentFromUrl(string torrentUrl, TorrentSeedConfiguration seedConfiguration, QBittorrentSettings settings)
         {
+            AddTorrentFromUrl(torrentUrl, settings, false);
+        }
+
+        public void AddTorrentFromUrlForFileSelection(string torrentUrl, TorrentSeedConfiguration seedConfiguration, QBittorrentSettings settings)
+        {
+            // Paused magnets can't fetch metadata on old versions
+            AddTorrentFromUrl(torrentUrl, settings, false);
+        }
+
+        private void AddTorrentFromUrl(string torrentUrl, QBittorrentSettings settings, bool paused)
+        {
             var request = BuildRequest(settings).Resource("/command/download")
                                                 .Post()
                                                 .AddFormParameter("urls", torrentUrl);
@@ -143,7 +154,11 @@ namespace NzbDrone.Core.Download.Clients.QBittorrent
             }
 
             // Note: ForceStart is handled by separate api call
-            if ((QBittorrentState)settings.InitialState == QBittorrentState.Start)
+            if (paused)
+            {
+                request.AddFormParameter("paused", true);
+            }
+            else if ((QBittorrentState)settings.InitialState == QBittorrentState.Start)
             {
                 request.AddFormParameter("paused", false);
             }
@@ -163,6 +178,16 @@ namespace NzbDrone.Core.Download.Clients.QBittorrent
 
         public void AddTorrentFromFile(string fileName, byte[] fileContent, TorrentSeedConfiguration seedConfiguration, QBittorrentSettings settings)
         {
+            AddTorrentFromFile(fileName, fileContent, settings, false);
+        }
+
+        public void AddTorrentFromFileForFileSelection(string fileName, byte[] fileContent, TorrentSeedConfiguration seedConfiguration, QBittorrentSettings settings)
+        {
+            AddTorrentFromFile(fileName, fileContent, settings, true);
+        }
+
+        private void AddTorrentFromFile(string fileName, byte[] fileContent, QBittorrentSettings settings, bool paused)
+        {
             var request = BuildRequest(settings).Resource("/command/upload")
                                                 .Post()
                                                 .AddFormUpload("torrents", fileName, fileContent);
@@ -173,7 +198,11 @@ namespace NzbDrone.Core.Download.Clients.QBittorrent
             }
 
             // Note: ForceStart is handled by separate api call
-            if ((QBittorrentState)settings.InitialState == QBittorrentState.Start)
+            if (paused)
+            {
+                request.AddFormParameter("paused", true);
+            }
+            else if ((QBittorrentState)settings.InitialState == QBittorrentState.Start)
             {
                 request.AddFormParameter("paused", false);
             }
@@ -243,6 +272,26 @@ namespace NzbDrone.Core.Download.Clients.QBittorrent
             // Not supported on api v1
         }
 
+        public void SetFilePriority(string hash, IEnumerable<int> fileIndexes, int priority, QBittorrentSettings settings)
+        {
+            throw new NotSupportedException("Selecting files is not supported on api v1");
+        }
+
+        public QBittorrentTorrent GetTorrent(string hash, QBittorrentSettings settings)
+        {
+            throw new NotSupportedException("Selecting files is not supported on api v1");
+        }
+
+        public void StartTorrent(string hash, QBittorrentSettings settings)
+        {
+            throw new NotSupportedException("Selecting files is not supported on api v1");
+        }
+
+        public void PauseTorrent(string hash, QBittorrentSettings settings)
+        {
+            throw new NotSupportedException("Selecting files is not supported on api v1");
+        }
+
         public void MoveTorrentToTopInQueue(string hash, QBittorrentSettings settings)
         {
             var request = BuildRequest(settings).Resource("/command/topPrio")
@@ -274,6 +323,11 @@ namespace NzbDrone.Core.Download.Clients.QBittorrent
         }
 
         public void AddTags(string hash, IEnumerable<string> tags, QBittorrentSettings settings)
+        {
+            // Not supported on api v1
+        }
+
+        public void RemoveTags(string hash, IEnumerable<string> tags, QBittorrentSettings settings)
         {
             // Not supported on api v1
         }
