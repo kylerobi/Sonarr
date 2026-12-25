@@ -141,6 +141,16 @@ namespace NzbDrone.Core.Test.ParserTests
         [TestCase("[Group] Series Title S01-04 (BD 1080p) [Dual Audio]", "Series Title", new[] { 1, 2, 3, 4 })]
         [TestCase("[Group] Series Title S01-S04 (BD 1080p)", "Series Title", new[] { 1, 2, 3, 4 })]
         [TestCase("Series Title S01-S03 4K 2160p WEB-DL x265-GRP", "Series Title", new[] { 1, 2, 3 })]
+        [TestCase("Series Title Season 1-4 S01-04 1080p WEB-DL", "Series Title", new[] { 1, 2, 3, 4 })]
+        [TestCase("Series Title Season 1 4 S01 04 1080p WEB-DL", "Series Title", new[] { 1, 2, 3, 4 })]
+        [TestCase("Series.Title.Season.1-4.S01-04.1080p.WEB-DL", "Series Title", new[] { 1, 2, 3, 4 })]
+        [TestCase("Series Title S01 2 3 4 1080p WEB-DL", "Series Title", new[] { 1, 2, 3, 4 })]
+        [TestCase("Series Title Season 1 2 3 4 1080p WEB-DL", "Series Title", new[] { 1, 2, 3, 4 })]
+        [TestCase("Series Title! 2013 Season 1 2 3 4 1080p WEB-DL", "Series Title! 2013", new[] { 1, 2, 3, 4 })]
+        [TestCase("Series Title! Season 1 4 S01 04 720p", "Series Title!", new[] { 1, 2, 3, 4 })]
+        [TestCase("Series Title! S01 - 4 720p", "Series Title!", new[] { 1, 2, 3, 4 })]
+        [TestCase("Series Title S01 - 4 1080p WEB-DL", "Series Title", new[] { 1, 2, 3, 4 })]
+        [TestCase("Series.Title.S01-4.1080p.WEB-DL", "Series Title", new[] { 1, 2, 3, 4 })]
         public void should_parse_multi_season_release(string postTitle, string title, int[] expectedSeasons)
         {
             var result = Parser.Parser.ParseTitle(postTitle);
