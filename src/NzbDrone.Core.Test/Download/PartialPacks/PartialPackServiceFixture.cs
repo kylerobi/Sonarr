@@ -70,6 +70,7 @@ namespace NzbDrone.Core.Test.Download.PartialPacks
             _downloadClient.Setup(c => c.GetTorrentFileSelection("HASH")).Returns(() => _files);
 
             Mocker.GetMock<IConfigService>().SetupGet(c => c.PartialMultiSeasonPacks).Returns(true);
+            Mocker.GetMock<IConfigService>().SetupGet(c => c.StopStartedDuplicateFiles).Returns(true);
 
             Mocker.GetMock<IPackMissingEpisodesRepository>().Setup(r => r.All()).Returns(new List<PackMissingEpisodes>());
             Mocker.GetMock<IPackMissingEpisodesRepository>().Setup(r => r.Insert(It.IsAny<PackMissingEpisodes>())).Returns<PackMissingEpisodes>(m => m);
@@ -555,10 +556,24 @@ namespace NzbDrone.Core.Test.Download.PartialPacks
         }
 
         [Test]
-        public void should_seed_what_was_downloaded_when_every_episode_was_imported_elsewhere()
+        public void should_stop_the_files_when_every_episode_was_imported_elsewhere()
         {
             var trackedDownload = GivenDuplicateDownload(false);
             _remoteEpisode.Episodes = _remoteEpisode.Episodes.Where(e => e.Id == 2).ToList();
+
+            Subject.Handle(GivenImportedEpisode(2));
+
+            _downloadClient.Verify(c => c.SetTorrentFilesWanted("HASH", It.Is<IReadOnlyCollection<int>>(i => i.Contains(1)), false), Times.Once());
+            trackedDownload.State.Should().Be(TrackedDownloadState.Ignored);
+        }
+
+        [Test]
+        public void should_let_started_files_finish_when_stopping_them_is_turned_off()
+        {
+            Mocker.GetMock<IConfigService>().SetupGet(c => c.StopStartedDuplicateFiles).Returns(false);
+            var trackedDownload = GivenDuplicateDownload(false);
+            _remoteEpisode.Episodes = _remoteEpisode.Episodes.Where(e => e.Id == 2).ToList();
+            _files[1].Progress = 0.4;
 
             Subject.Handle(GivenImportedEpisode(2));
 

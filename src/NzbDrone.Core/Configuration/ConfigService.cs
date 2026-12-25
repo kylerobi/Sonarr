@@ -179,6 +179,13 @@ namespace NzbDrone.Core.Configuration
             set { SetValue("ReuseMultiSeasonPacks", value); }
         }
 
+        public bool StopStartedDuplicateFiles
+        {
+            get { return GetValueBoolean("StopStartedDuplicateFiles", true); }
+
+            set { SetValue("StopStartedDuplicateFiles", value); }
+        }
+
         public bool PreferMultiSeasonPacksOverQuality
         {
             get { return GetValueBoolean("PreferMultiSeasonPacksOverQuality", false); }

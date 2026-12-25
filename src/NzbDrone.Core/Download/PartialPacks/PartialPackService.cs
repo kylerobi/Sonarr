@@ -742,10 +742,20 @@ namespace NzbDrone.Core.Download.PartialPacks
 
             if (remaining.Empty())
             {
-                _logger.Info("{0} only has episodes that are already imported and not upgraded by it, stopped it and left it seeding what it downloaded", trackedDownload.DownloadItem.Title);
+                _logger.Info("{0} only has episodes that are already imported and not upgraded by it, stopped it, the torrent stays and seeds what it downloaded", trackedDownload.DownloadItem.Title);
 
-                // Files that already started finish, the others are turned off. The torrent stays in the client.
-                fileSelector.SeedWhatWasDownloaded(downloadId);
+                // The torrent stays in the client. Files that already started finish when the setting is off.
+                if (_configService.StopStartedDuplicateFiles)
+                {
+                    var unfinished = files.Where(f => f.Wanted && f.Progress < 1).Select(f => f.Index).ToList();
+
+                    fileSelector.SetTorrentFilesWanted(downloadId, unfinished, false);
+                }
+                else
+                {
+                    fileSelector.SeedWhatWasDownloaded(downloadId);
+                }
+
                 RememberFinishedElsewhere(trackedDownload);
 
                 return;
@@ -758,7 +768,7 @@ namespace NzbDrone.Core.Download.PartialPacks
                 return;
             }
 
-            var skip = files.Where(f => f.Wanted && f.Progress < 1 && !selection.WantedFiles.Contains(f.Index)).Select(f => f.Index).ToList();
+            var skip = files.Where(f => f.Wanted && f.Progress < 1 && (f.Progress <= 0 || _configService.StopStartedDuplicateFiles) && !selection.WantedFiles.Contains(f.Index)).Select(f => f.Index).ToList();
 
             if (skip.Any())
             {

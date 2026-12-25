@@ -26,6 +26,7 @@ namespace NzbDrone.Core.Configuration
         bool PartialMultiSeasonPacks { get; set; }
         MultiSeasonPackPreference MultiSeasonPackPreference { get; set; }
         bool ReuseMultiSeasonPacks { get; set; }
+        bool StopStartedDuplicateFiles { get; set; }
         bool PreferMultiSeasonPacksOverQuality { get; set; }
         bool PreferSeasonPacksOverQuality { get; set; }
         bool SearchSeasonForSingleEpisode { get; set; }

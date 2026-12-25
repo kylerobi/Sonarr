@@ -13,6 +13,7 @@ public class DownloadClientSettingsResource : RestResource
     public bool PartialMultiSeasonPacks { get; set; }
     public MultiSeasonPackPreference MultiSeasonPackPreference { get; set; }
     public bool ReuseMultiSeasonPacks { get; set; }
+    public bool StopStartedDuplicateFiles { get; set; }
     public bool PreferMultiSeasonPacksOverQuality { get; set; }
     public bool PreferSeasonPacksOverQuality { get; set; }
     public bool SearchSeasonForSingleEpisode { get; set; }
@@ -31,6 +32,7 @@ public static class DownloadClientSettingsResourceMapper
             PartialMultiSeasonPacks = model.PartialMultiSeasonPacks,
             MultiSeasonPackPreference = model.MultiSeasonPackPreference,
             ReuseMultiSeasonPacks = model.ReuseMultiSeasonPacks,
+            StopStartedDuplicateFiles = model.StopStartedDuplicateFiles,
             PreferMultiSeasonPacksOverQuality = model.PreferMultiSeasonPacksOverQuality,
             PreferSeasonPacksOverQuality = model.PreferSeasonPacksOverQuality,
             SearchSeasonForSingleEpisode = model.SearchSeasonForSingleEpisode
