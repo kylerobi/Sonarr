@@ -27,6 +27,7 @@ namespace NzbDrone.Core.Configuration
         MultiSeasonPackPreference MultiSeasonPackPreference { get; set; }
         bool ReuseMultiSeasonPacks { get; set; }
         bool PreferMultiSeasonPacksOverQuality { get; set; }
+        bool PreferSeasonPacksOverQuality { get; set; }
 
         // Media Management
         bool AutoUnmonitorPreviouslyDownloadedEpisodes { get; set; }

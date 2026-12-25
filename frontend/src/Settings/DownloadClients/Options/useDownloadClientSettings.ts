@@ -13,6 +13,7 @@ export interface DownloadClientSettingsModel {
     | 'preferMultiSeasonPacks';
   reuseMultiSeasonPacks: boolean;
   preferMultiSeasonPacksOverQuality: boolean;
+  preferSeasonPacksOverQuality: boolean;
 }
 
 const PATH = '/settings/downloadclient';

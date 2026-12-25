@@ -186,6 +186,13 @@ namespace NzbDrone.Core.Configuration
             set { SetValue("PreferMultiSeasonPacksOverQuality", value); }
         }
 
+        public bool PreferSeasonPacksOverQuality
+        {
+            get { return GetValueBoolean("PreferSeasonPacksOverQuality", false); }
+
+            set { SetValue("PreferSeasonPacksOverQuality", value); }
+        }
+
         public bool CreateEmptySeriesFolders
         {
             get { return GetValueBoolean("CreateEmptySeriesFolders", false); }
@@ -305,7 +312,7 @@ namespace NzbDrone.Core.Configuration
 
         public SeasonPackUpgradeType SeasonPackUpgrade
         {
-            get { return GetValueEnum("SeasonPackUpgrade", SeasonPackUpgradeType.All); }
+            get { return GetValueEnum("SeasonPackUpgrade", SeasonPackUpgradeType.Any); }
             set { SetValue("SeasonPackUpgrade", value); }
         }
 

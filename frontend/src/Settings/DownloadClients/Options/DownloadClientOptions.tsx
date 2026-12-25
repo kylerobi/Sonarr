@@ -252,6 +252,21 @@ function DownloadClientOptions({
                 />
               </FormRow>
             ) : null}
+
+            <FormRow>
+              <FormLabel>{translate('PreferSeasonPacksOverQuality')}</FormLabel>
+
+              <FormInputHelpText
+                text={translate('PreferSeasonPacksOverQualityHelpText')}
+              />
+
+              <FormInput
+                type={inputTypes.CHECK}
+                name="preferSeasonPacksOverQuality"
+                onChange={handleInputChange}
+                {...settings.preferSeasonPacksOverQuality}
+              />
+            </FormRow>
           </Form>
         </FieldSet>
       ) : null}

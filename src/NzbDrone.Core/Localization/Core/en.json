@@ -1940,6 +1940,8 @@
   "PreferMultiSeasonPacksOverQuality": "Prefer Multi-Season Packs Over Quality",
   "PreferMultiSeasonPacksOverQualityHelpText": "Rank multi-season packs above releases of better quality or custom format score, as long as the quality profile allows the pack. Upgrades can still replace its episodes later. Turn off to compare quality first",
   "PreferProtocol": "Prefer {preferredProtocol}",
+  "PreferSeasonPacksOverQuality": "Prefer Season Packs Over Quality",
+  "PreferSeasonPacksOverQualityHelpText": "Rank season packs above single episodes of better quality or custom format score, as long as the quality profile allows the pack. Upgrades can still replace its episodes later",
   "PreferTorrent": "Prefer Torrent",
   "PreferUsenet": "Prefer Usenet",
   "Preferred": "Preferred",

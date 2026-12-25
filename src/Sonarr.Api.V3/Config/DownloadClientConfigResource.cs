@@ -15,6 +15,7 @@ namespace Sonarr.Api.V3.Config
         public MultiSeasonPackPreference MultiSeasonPackPreference { get; set; }
         public bool ReuseMultiSeasonPacks { get; set; }
         public bool PreferMultiSeasonPacksOverQuality { get; set; }
+        public bool PreferSeasonPacksOverQuality { get; set; }
     }
 
     public static class DownloadClientConfigResourceMapper
@@ -31,7 +32,8 @@ namespace Sonarr.Api.V3.Config
                 PartialMultiSeasonPacks = model.PartialMultiSeasonPacks,
                 MultiSeasonPackPreference = model.MultiSeasonPackPreference,
                 ReuseMultiSeasonPacks = model.ReuseMultiSeasonPacks,
-                PreferMultiSeasonPacksOverQuality = model.PreferMultiSeasonPacksOverQuality
+                PreferMultiSeasonPacksOverQuality = model.PreferMultiSeasonPacksOverQuality,
+                PreferSeasonPacksOverQuality = model.PreferSeasonPacksOverQuality
             };
         }
     }

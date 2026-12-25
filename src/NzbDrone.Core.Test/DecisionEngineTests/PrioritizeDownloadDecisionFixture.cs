@@ -797,5 +797,36 @@ namespace NzbDrone.Core.Test.DecisionEngineTests
 
             Best(GivenSeasonRelease(Quality.Bluray1080p, 10), GivenPartialPack(Quality.WEBDL720p, 20)).Should().Be(expected);
         }
+
+        private RemoteEpisode GivenSingleEpisode(Quality quality)
+        {
+            var remoteEpisode = GivenRemoteEpisode(new List<Episode> { GivenEpisode(1) }, new QualityModel(quality), Language.English, downloadProtocol: DownloadProtocol.Torrent);
+            remoteEpisode.ParsedEpisodeInfo.SeasonNumbers = [2];
+            remoteEpisode.Release.Title = "Episode";
+
+            return remoteEpisode;
+        }
+
+        [TestCase(false, "Episode")]
+        [TestCase(true, "Season")]
+        public void should_rank_season_packs_above_quality_only_when_turned_on(bool overQuality, string expected)
+        {
+            GivenPreferredDownloadProtocol(DownloadProtocol.Torrent);
+            Mocker.GetMock<IConfigService>().SetupGet(s => s.PreferSeasonPacksOverQuality).Returns(overQuality);
+
+            Best(GivenSingleEpisode(Quality.Bluray1080p), GivenSeasonRelease(Quality.WEBDL720p, 10)).Should().Be(expected);
+        }
+
+        [Test]
+        public void should_still_compare_quality_between_season_packs_when_season_packs_are_preferred()
+        {
+            GivenPreferredDownloadProtocol(DownloadProtocol.Torrent);
+            Mocker.GetMock<IConfigService>().SetupGet(s => s.PreferSeasonPacksOverQuality).Returns(true);
+
+            var better = GivenSeasonRelease(Quality.Bluray1080p, 10);
+            better.Release.Title = "Better";
+
+            Best(GivenSeasonRelease(Quality.WEBDL720p, 10), better).Should().Be("Better");
+        }
     }
 }

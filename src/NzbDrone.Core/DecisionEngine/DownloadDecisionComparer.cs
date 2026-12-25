@@ -54,6 +54,12 @@ namespace NzbDrone.Core.DecisionEngine
                 comparers.Add(packComparer);
             }
 
+            // Season packs can rank above quality too, so single episodes don't win on quality alone
+            if (_configService.PreferSeasonPacksOverQuality)
+            {
+                comparers.Add(CompareSeasonPackFirst);
+            }
+
             comparers.Add(CompareQuality);
             comparers.Add(CompareCustomFormatScore);
 
@@ -179,6 +185,11 @@ namespace NzbDrone.Core.DecisionEngine
 
             // Episodes of a partial pack are the wanted ones, so more means fewer packs for the series
             return CompareBy(x.RemoteEpisode, y.RemoteEpisode, remoteEpisode => remoteEpisode.Episodes.Count);
+        }
+
+        private int CompareSeasonPackFirst(DownloadDecision x, DownloadDecision y)
+        {
+            return CompareBy(x.RemoteEpisode, y.RemoteEpisode, remoteEpisode => remoteEpisode.ParsedEpisodeInfo.FullSeason);
         }
 
         private int CompareEpisodeCount(DownloadDecision x, DownloadDecision y)
