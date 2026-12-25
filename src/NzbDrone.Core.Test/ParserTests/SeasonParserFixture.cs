@@ -52,6 +52,9 @@ namespace NzbDrone.Core.Test.ParserTests
         [TestCase("1234 [Sezon 3] [1080p] [NF] [WEB-DL] [H264] [DDP5.1.Atmos-K83] [Serial Polski]", "1234", 3)]
         [TestCase("1234 [Season 3] [1080p] [NF] [WEB-DL] [H264] [DDP5.1.Atmos-K83] [Serial Polski]", "1234", 3)]
         [TestCase("1234 (2026) (S03) [MULTi] [1080p] [NF] [WEB-DL] [H.264] [DD5.1-RX] [Serial polski]", "1234 (2026)", 3)]
+        [TestCase("Series Title  2013 Animated Complete SE1 Burntodisc", "Series Title", 1)]
+        [TestCase("Series Title! 2016 Animated Complete SE4 Burntodisc", "Series Title!", 4)]
+        [TestCase("Series.Title.Complete.SE02.DVDRip", "Series Title", 2)]
         public void should_parse_full_season_release(string postTitle, string title, int season)
         {
             var result = Parser.Parser.ParseTitle(postTitle);
@@ -60,6 +63,20 @@ namespace NzbDrone.Core.Test.ParserTests
             result.EpisodeNumbers.Should().BeEmpty();
             result.AbsoluteEpisodeNumbers.Should().BeEmpty();
             result.FullSeason.Should().BeTrue();
+        }
+
+        [TestCase("Series Title 2013 Animated Complete SEP1 Burntodisc")]
+        [TestCase("Series Title Complete SEP01 720p")]
+        [TestCase("Series Title 2013 Animated Complete SE1E05 Burntodisc")]
+        [TestCase("Series Title Complete SE01x05 720p")]
+        public void should_not_parse_complete_se_episodes_as_a_season_pack(string postTitle)
+        {
+            var result = Parser.Parser.ParseTitle(postTitle);
+
+            if (result != null)
+            {
+                result.FullSeason.Should().BeFalse();
+            }
         }
 
         [TestCase("Acropolis Series S05 EXTRAS DVDRip XviD RUNNER", "Acropolis Series", 5)]

@@ -20,6 +20,10 @@ namespace NzbDrone.Core.Parser
 
         private static readonly Regex[] ReportTitleRegex = new[]
             {
+                // Season packs named "Complete SE1", with the airing year left out of the title: "Show 2013 Animated Complete SE1"
+                new Regex(@"^(?<title>.+?)[-_. ]+(?:(?:19|20)\d{2}[-_. ]+)?(?:(?:Animated|Animation|Cartoon)[-_. ]+)?Complete[-_. ]+SE(?<season>\d{1,2})(?![-_. ]?(?:E|x)?\d)",
+                          RegexOptions.IgnoreCase | RegexOptions.Compiled),
+
                 // Anime - Absolute Episode Number + Title + Season+Episode
                 // Todo: This currently breaks series that start with numbers
 //                new Regex(@"^(?:(?<absoluteepisode>\d{2,3})(?:_|-|\s|\.)+)+(?<title>.+?)(?:\W|_)+(?:S?(?<season>(?<!\d+)\d{1,2}(?!\d+))(?:(?:\-|[ex]|\W[ex]){1,2}(?<episode>\d{2}(?!\d+)))+)",
