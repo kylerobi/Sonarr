@@ -28,6 +28,7 @@ namespace NzbDrone.Core.Test.DecisionEngineTests.Search.SingleEpisodeSearchMatch
 
             _searchCriteria.SeasonNumber = 5;
             _searchCriteria.EpisodeNumber = 1;
+            _searchCriteria.SearchForMultiSeasonPacks = false;
             _information = new ReleaseDecisionInformation(false, _searchCriteria);
         }
 
@@ -64,6 +65,29 @@ namespace NzbDrone.Core.Test.DecisionEngineTests.Search.SingleEpisodeSearchMatch
         public void should_return_false_if_full_season_result_for_single_episode_search()
         {
             _remoteEpisode.ParsedEpisodeInfo.EpisodeNumbers = Array.Empty<int>();
+
+            Subject.IsSatisfiedBy(_remoteEpisode, _information).Accepted.Should().BeFalse();
+        }
+
+        [TestCase(false, false)]
+        [TestCase(true, true)]
+        public void should_accept_multi_season_packs_only_when_the_search_asks_for_them(bool searchForMultiSeasonPacks, bool expected)
+        {
+            _remoteEpisode.ParsedEpisodeInfo.SeasonNumbers = [4, 5, 6];
+            _remoteEpisode.ParsedEpisodeInfo.EpisodeNumbers = Array.Empty<int>();
+            _remoteEpisode.ParsedEpisodeInfo.FullSeason = true;
+            _searchCriteria.SearchForMultiSeasonPacks = searchForMultiSeasonPacks;
+
+            Subject.IsSatisfiedBy(_remoteEpisode, _information).Accepted.Should().Be(expected);
+        }
+
+        [Test]
+        public void should_return_false_for_a_multi_season_pack_without_the_searched_season()
+        {
+            _remoteEpisode.ParsedEpisodeInfo.SeasonNumbers = [1, 2];
+            _remoteEpisode.ParsedEpisodeInfo.EpisodeNumbers = Array.Empty<int>();
+            _remoteEpisode.ParsedEpisodeInfo.FullSeason = true;
+            _searchCriteria.SearchForMultiSeasonPacks = true;
 
             Subject.IsSatisfiedBy(_remoteEpisode, _information).Accepted.Should().BeFalse();
         }

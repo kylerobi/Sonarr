@@ -2235,7 +2235,7 @@
   "SearchIsNotSupportedWithThisIndexer": "Search is not supported with this indexer",
   "SearchMonitored": "Search Monitored",
   "SearchSeasonForSingleEpisode": "Search Whole Season For One Episode",
-  "SearchSeasonForSingleEpisodeHelpText": "When one episode is searched automatically and other aired, monitored episodes of its season are missing or below the cutoff, search the whole season instead, so a season or multi-season pack can be grabbed along with the rest of the wanted episodes",
+  "SearchSeasonForSingleEpisodeHelpText": "When one episode is searched automatically and other aired, monitored episodes of its season are missing or below the cutoff, search the whole season instead, so a season or multi-season pack can be grabbed along with the rest of the wanted episodes. If only other seasons have wanted episodes, multi-season packs are searched for along with the episode",
   "SearchSelected": "Search Selected",
   "Season": "Season",
   "SeasonActions": "{season} actions",

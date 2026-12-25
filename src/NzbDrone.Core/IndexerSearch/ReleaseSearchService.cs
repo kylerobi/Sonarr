@@ -92,15 +92,25 @@ namespace NzbDrone.Core.IndexerSearch
 
             if (!interactiveSearch && _configService.SearchSeasonForSingleEpisode && series.SeriesType != SeriesTypes.Daily && episode.SeasonNumber > 0 && episode.Monitored)
             {
-                var wanted = GetOtherWantedEpisodes(series, episode);
+                // Multi-season packs can only be grabbed for standard series, so other seasons only matter for those
+                var wholeSeries = _configService.PartialMultiSeasonPacks && series.SeriesType == SeriesTypes.Standard;
+                var wanted = GetOtherWantedEpisodes(series, episode, wholeSeries);
+                var wantedThisSeason = wanted.Where(e => e.SeasonNumber == episode.SeasonNumber).ToList();
+
+                if (wantedThisSeason.Any())
+                {
+                    _logger.Debug("{0} other episodes of season {1} are wanted too, searching the season instead of one episode", wantedThisSeason.Count, episode.SeasonNumber);
+
+                    wantedThisSeason.Insert(0, episode);
+
+                    return await SeasonSearch(series.Id, episode.SeasonNumber, wantedThisSeason, true, userInvokedSearch, false);
+                }
 
                 if (wanted.Any())
                 {
-                    _logger.Debug("{0} other episodes of season {1} are wanted too, searching the season instead of one episode", wanted.Count, episode.SeasonNumber);
+                    _logger.Debug("{0} episodes of other seasons are wanted too, searching for multi-season packs along with the episode", wanted.Count);
 
-                    wanted.Insert(0, episode);
-
-                    return await SeasonSearch(series.Id, episode.SeasonNumber, wanted, true, userInvokedSearch, false);
+                    return await SearchSingle(series, episode, false, userInvokedSearch, false, true);
                 }
             }
 
@@ -137,12 +147,15 @@ namespace NzbDrone.Core.IndexerSearch
             return await SearchSingle(series, episode, false, userInvokedSearch, interactiveSearch);
         }
 
-        // Monitored, aired episodes of the same season that are missing or haven't met the cutoff
-        private List<Episode> GetOtherWantedEpisodes(Series series, Episode episode)
+        // Monitored, aired episodes of the same season (or every season but specials) that are missing or haven't met the cutoff
+        private List<Episode> GetOtherWantedEpisodes(Series series, Episode episode, bool wholeSeries)
         {
-            var others = _episodeService.GetEpisodesBySeason(series.Id, episode.SeasonNumber)
-                                        .Where(e => e.Id != episode.Id && e.Monitored && e.AirDateUtc.HasValue && e.AirDateUtc.Value <= DateTime.UtcNow)
-                                        .ToList();
+            var episodes = wholeSeries
+                ? _episodeService.GetEpisodeBySeries(series.Id).Where(e => e.SeasonNumber > 0)
+                : _episodeService.GetEpisodesBySeason(series.Id, episode.SeasonNumber);
+
+            var others = episodes.Where(e => e.Id != episode.Id && e.Monitored && e.AirDateUtc.HasValue && e.AirDateUtc.Value <= DateTime.UtcNow)
+                                 .ToList();
 
             if (!others.Any())
             {
@@ -157,7 +170,10 @@ namespace NzbDrone.Core.IndexerSearch
             }
 
             var profile = _qualityProfileService.Get(series.QualityProfileId);
-            var files = _mediaFileService.GetFilesBySeason(series.Id, episode.SeasonNumber).ToDictionary(f => f.Id);
+            var files = (wholeSeries
+                    ? _mediaFileService.GetFilesBySeries(series.Id)
+                    : _mediaFileService.GetFilesBySeason(series.Id, episode.SeasonNumber))
+                .ToDictionary(f => f.Id);
 
             return others.Where(e =>
             {
@@ -431,7 +447,7 @@ namespace NzbDrone.Core.IndexerSearch
             }
         }
 
-        private async Task<List<DownloadDecision>> SearchSingle(Series series, Episode episode, bool monitoredOnly, bool userInvokedSearch, bool interactiveSearch)
+        private async Task<List<DownloadDecision>> SearchSingle(Series series, Episode episode, bool monitoredOnly, bool userInvokedSearch, bool interactiveSearch, bool searchMultiSeasonPacks = false)
         {
             var mappings = GetSceneEpisodeMappings(series, episode);
 
@@ -443,8 +459,9 @@ namespace NzbDrone.Core.IndexerSearch
                 searchSpec.SeasonNumber = mapping.SeasonNumber;
                 searchSpec.EpisodeNumber = mapping.EpisodeNumber;
 
-                // Packs are only grabbed automatically for season searches, but interactive search shows them for an episode too
-                var decisions = interactiveSearch
+                // Packs are grabbed automatically for season searches, or when episodes of other seasons are wanted too.
+                // Interactive search shows them for an episode as well
+                var decisions = interactiveSearch || searchMultiSeasonPacks
                     ? await DispatchWithMultiSeasonPacks(indexer => indexer.Fetch(searchSpec), searchSpec)
                     : await Dispatch(indexer => indexer.Fetch(searchSpec), searchSpec);
                 downloadDecisions.AddRange(decisions);

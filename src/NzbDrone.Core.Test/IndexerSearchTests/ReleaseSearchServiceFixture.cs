@@ -910,6 +910,58 @@ namespace NzbDrone.Core.Test.IndexerSearchTests
             allCriteria.OfType<SingleEpisodeSearchCriteria>().Should().HaveCount(1);
         }
 
+        [Test]
+        public async Task should_search_for_multi_season_packs_when_only_other_seasons_are_wanted()
+        {
+            GivenSeasonSearchForSingleEpisode();
+
+            Mocker.GetMock<IConfigService>()
+                  .SetupGet(s => s.PartialMultiSeasonPacks)
+                  .Returns(true);
+
+            _xemSeries.SeriesType = SeriesTypes.Standard;
+            _xemEpisodes[1].SeasonNumber = 8;
+            _xemEpisodes[2].SeasonNumber = 9;
+
+            Mocker.GetMock<IEpisodeService>()
+                  .Setup(v => v.GetEpisodeBySeries(_xemSeries.Id))
+                  .Returns(_xemEpisodes);
+
+            var searchedForPacks = new List<bool>();
+
+            _mockIndexer.Setup(v => v.Fetch(It.IsAny<SingleEpisodeSearchCriteria>()))
+                .Callback<SingleEpisodeSearchCriteria>(s => searchedForPacks.Add(s.SearchForMultiSeasonPacks))
+                .ReturnsAsync(new List<Parser.Model.ReleaseInfo>());
+
+            await Subject.EpisodeSearch(_xemEpisodes.First(), true, false);
+
+            searchedForPacks.Should().Contain(true);
+        }
+
+        [Test]
+        public async Task should_not_look_at_other_seasons_without_partial_multi_season_packs()
+        {
+            GivenSeasonSearchForSingleEpisode();
+
+            _xemSeries.SeriesType = SeriesTypes.Standard;
+            _xemEpisodes[1].SeasonNumber = 8;
+            _xemEpisodes[2].SeasonNumber = 9;
+
+            Mocker.GetMock<IEpisodeService>()
+                  .Setup(v => v.GetEpisodeBySeries(_xemSeries.Id))
+                  .Returns(_xemEpisodes);
+
+            var searchedForPacks = new List<bool>();
+
+            _mockIndexer.Setup(v => v.Fetch(It.IsAny<SingleEpisodeSearchCriteria>()))
+                .Callback<SingleEpisodeSearchCriteria>(s => searchedForPacks.Add(s.SearchForMultiSeasonPacks))
+                .ReturnsAsync(new List<Parser.Model.ReleaseInfo>());
+
+            await Subject.EpisodeSearch(_xemEpisodes.First(), true, false);
+
+            searchedForPacks.Should().Equal(false);
+        }
+
         [TestCase(true, 2)]
         [TestCase(false, 1)]
         public async Task should_include_episodes_with_files_only_when_cutoff_is_not_met(bool cutoffNotMet, int expectedEpisodes)
