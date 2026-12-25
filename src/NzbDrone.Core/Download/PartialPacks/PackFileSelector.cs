@@ -42,8 +42,23 @@ namespace NzbDrone.Core.Download.PartialPacks
 
     public class PackFileSelector : IPackFileSelector
     {
+        private const string SpecialFollow = @"(?=[ ._]*(?:\d|v\d|$|[-\[\](){}+&,~]))";
+
+        // Names that are never part of a regular episode, wherever they are in the name
+        private const string StrongSpecialPattern = @"(?<![a-z0-9])(?:ovas?|oads?|nc[ ._-]*(?:op|ed|opening|ending)s?|creditless|textless|clean[ ._-]+(?:opening|ending|op|ed)s?)(?:[ ._-]*\d+[a-z]?)?(?![a-z0-9])";
+
+        // Names that can also be ordinary words, so only when nothing but a number or a separator follows ("Special 3", not "Special Training")
+        private const string WeakSpecialPattern = @"(?<![a-z0-9])(?:specials?|sps?|extras?|bonus|trailers?|teasers?|previews?|pvs?|cms?|menus?|featurettes?|behind[ ._-]+the[ ._-]+scenes|making[ ._-]+of)(?![a-z])" + SpecialFollow;
+
         private static readonly Regex SeasonFolderRegex = new(@"(?<![a-z0-9])(?:s|season|series|saison|staffel|temporada)[ ._-]*(?<season>\d{1,2})(?![0-9])(?!x\d|[ ._-]*e\d)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
         private static readonly Regex SeasonRangeRegex = new(@"(?:s|season)[ ._-]*\d{1,2}[ ._]*(?:-|to|&)[ ._]*(?:s|season)?[ ._-]*\d{1,2}(?![0-9])", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        private static readonly Regex StrongSpecialRegex = new(StrongSpecialPattern, RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        private static readonly Regex WeakSpecialRegex = new(WeakSpecialPattern, RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        private static readonly Regex SpecialFolderRegex = new(StrongSpecialPattern + "|" + WeakSpecialPattern + @"|(?<![a-z0-9])(?:ncs?|onas?|movies?)(?![a-z0-9])" + SpecialFollow, RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        private static readonly Regex RegularContentRegex = new(@"(?<![a-z0-9])(?:tv|complete|batch|collection|(?:s|season|series)[ ._-]*0*[1-9]\d?|\d{1,3}[ ._]*[-~][ ._]*\d{1,3})(?![a-z0-9])", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        private static readonly Regex ExplicitEpisodeRegex = new(@"(?<![a-z0-9])(?:s\d{1,4}[ ._-]*e(?:p[ ._-]*)?\d|\d{1,2}x\d{2,3}(?![0-9])|season[ ._-]*\d{1,2}[ ._-]*(?:episode|ep|e)[ ._-]*\d)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        private static readonly Regex EpisodeNumberRegex = new(@"(?<!(?:^|[^a-z])(?:s|season|series|part|cour)[ ._-]*)(?<![a-z0-9])(?:e|ep|episode)?[ ._-]*\d{1,3}(?:v\d)?(?![a-z0-9]|\.\d)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        private static readonly Regex LeadingGroupRegex = new(@"^\s*\[[^\]]*\]", RegexOptions.Compiled);
         private static readonly Regex EpisodeFileNameRegex = new(@"^(?:(?:e|ep|episode)[ ._-]*)?(?<episode>\d{1,3})(?![0-9])(?![ ._-]*(?:p|i)\b)|(?<![a-z0-9])(?:e|ep|episode)[ ._-]*(?<episode>\d{1,3})(?![0-9])", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
         private static readonly string[] SeasonWords =
@@ -83,10 +98,24 @@ namespace NzbDrone.Core.Download.PartialPacks
             var wantedVideos = new List<TorrentFileSelection>();
             var unwantedVideoDirectories = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var seriesEpisodes = new Lazy<List<Episode>>(() => _episodeService.GetEpisodeBySeries(series.Id));
+            var sharedDirectory = GetSharedDirectory(videos);
+            var specials = videos.Where(v => IsSpecial(series, v.RelativePath, sharedDirectory, seriesEpisodes)).ToHashSet();
+            var matchedSpecials = new List<(TorrentFileSelection Video, List<int> EpisodeIds)>();
 
             foreach (var video in videos)
             {
-                var episodeIds = GetEpisodeIds(series, video.RelativePath, seriesEpisodes);
+                var special = specials.Contains(video);
+
+                // "OVA/05.mkv" isn't episode 5 of the show: a special needs its season and episode in its name
+                var episodeIds = special && !HasExplicitEpisode(video.RelativePath)
+                    ? null
+                    : GetEpisodeIds(series, video.RelativePath, seriesEpisodes);
+
+                if (special && episodeIds != null)
+                {
+                    matchedSpecials.Add((video, episodeIds));
+                    continue;
+                }
 
                 if (episodeIds == null)
                 {
@@ -105,16 +134,31 @@ namespace NzbDrone.Core.Download.PartialPacks
                 }
             }
 
+            // "OVA/Show S01E01.mkv" is only episode 1 when no regular file is
+            foreach (var (video, episodeIds) in matchedSpecials)
+            {
+                var missing = episodeIds.Where(id => wanted.Contains(id) && !result.CoveredEpisodeIds.Contains(id)).ToList();
+
+                if (missing.Any())
+                {
+                    wantedVideos.Add(video);
+                    result.CoveredEpisodeIds.UnionWith(missing);
+                }
+            }
+
             if (wantedVideos.Empty())
             {
                 _logger.Debug("None of the {0} video files could be matched to the wanted episodes", videos.Count);
 
                 var wantedSeasons = seriesEpisodes.Value.Where(e => wanted.Contains(e.Id)).Select(e => e.SeasonNumber).ToHashSet();
 
-                // A file that couldn't be matched may still be a wanted episode, unless it's clearly from another season
+                // A file that couldn't be matched may still be a wanted episode, unless it's clearly from another season,
+                // or an OVA or extra in a pack of other episodes
+                var specialsAreOther = unknownVideos.Count < videos.Count && !wantedSeasons.Contains(0);
+
                 result.OnlyOtherEpisodes = videos.Any() &&
                                            wantedSeasons.Any() &&
-                                           unknownVideos.All(v => GetSeason(series, v.RelativePath) is { } season && !wantedSeasons.Contains(season));
+                                           unknownVideos.All(v => (specialsAreOther && specials.Contains(v)) || (GetSeason(series, v.RelativePath) is { } season && !wantedSeasons.Contains(season)));
 
                 return result;
             }
@@ -130,8 +174,17 @@ namespace NzbDrone.Core.Download.PartialPacks
                 var uncoveredSeasons = seriesEpisodes.Value.Where(e => uncovered.Contains(e.Id)).Select(e => e.SeasonNumber).ToHashSet();
                 var directoriesWithWanted = wantedVideos.Select(v => GetDirectory(v.RelativePath)).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
+                var sizes = wantedVideos.Select(v => v.Size).OrderBy(size => size).ToList();
+                var smallestSize = sizes[sizes.Count / 2] / 4;
+
                 var candidates = unknownVideos.Where(v =>
                 {
+                    // OVAs, specials and extras are never guessed, nor are files far too small to be an episode (openings, trailers)
+                    if (specials.Contains(v) || v.Size < smallestSize)
+                    {
+                        return false;
+                    }
+
                     var season = GetSeason(series, v.RelativePath);
 
                     return season.HasValue
@@ -149,6 +202,10 @@ namespace NzbDrone.Core.Download.PartialPacks
             result.WantedFiles.UnionWith(wantedVideos.Select(v => v.Index));
 
             var wantedDirectories = wantedVideos.Select(v => GetDirectory(v.RelativePath)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+            // A skipped OVA or extras folder keeps its own subtitles out too
+            unwantedVideoDirectories.UnionWith(specials.Select(v => GetDirectory(v.RelativePath)).Where(d => !wantedDirectories.Contains(d)));
+
             var wantedNames = wantedVideos.Select(v => WithoutExtension(v.RelativePath)).ToList();
 
             // Subtitles and other extras go with the video they belong to.
@@ -193,6 +250,12 @@ namespace NzbDrone.Core.Download.PartialPacks
                     if (fromNames != null)
                     {
                         return fromNames;
+                    }
+
+                    // "Season 0/05.mkv" is a special, not absolute episode 5
+                    if (GetSeasonFromFolders(GetDirectory(relativePath), series) == 0)
+                    {
+                        return null;
                     }
                 }
 
@@ -318,6 +381,104 @@ namespace NzbDrone.Core.Download.PartialPacks
             }
 
             return NonWordRegex.Replace(text.ToLowerInvariant().RemoveDiacritics().Replace("'", string.Empty).Replace("\u2019", string.Empty).Replace("&", " and "), " ").Trim();
+        }
+
+        // OVAs, specials, openings without credits and other extras, told by the file name or one of its folders
+        private static bool IsSpecial(Series series, string relativePath, string sharedDirectory, Lazy<List<Episode>> seriesEpisodes)
+        {
+            var directory = GetDirectory(relativePath);
+
+            while (directory.Length > 0)
+            {
+                var shared = sharedDirectory == directory || sharedDirectory.StartsWith(directory + "/", StringComparison.Ordinal);
+
+                if (IsSpecialFolder(series, directory.Substring(directory.LastIndexOf('/') + 1), shared))
+                {
+                    return true;
+                }
+
+                directory = GetDirectory(directory);
+            }
+
+            var fileName = Path.GetFileNameWithoutExtension(Normalize(relativePath));
+            var name = WithoutSeriesTitle(series, fileName);
+            var strong = StrongSpecialRegex.Match(name);
+            var weak = WeakSpecialRegex.Match(name);
+
+            // "05 - Special.mkv" is episode 5
+            var special = strong.Success || (weak.Success && !EpisodeNumberRegex.IsMatch(name.AsSpan(0, weak.Index)));
+
+            if (!special)
+            {
+                return false;
+            }
+
+            // An episode can be called "The Special" or "Trailer"
+            var byTitle = GetEpisodeByTitle(fileName, null, seriesEpisodes.Value);
+
+            return byTitle == null || !(StrongSpecialRegex.IsMatch(byTitle.Title) || WeakSpecialRegex.IsMatch(byTitle.Title));
+        }
+
+        private static bool IsSpecialFolder(Series series, string folderName, bool shared)
+        {
+            var name = WithoutSeriesTitle(series, folderName);
+            var match = SpecialFolderRegex.Match(name);
+
+            if (!match.Success)
+            {
+                return false;
+            }
+
+            // "Season 2 + OVA" and "S01-S03 Specials" hold regular episodes too, "Season 2 OVA" and "OVA + Specials" don't
+            if (name.Substring(0, match.Index).IndexOfAny(new[] { '+', '&', ',' }) >= 0 || SeasonRangeRegex.IsMatch(name))
+            {
+                return false;
+            }
+
+            // The folder every video is in says what the pack has, so it only counts when it names nothing else.
+            // "Show (ONA)" is a web series, so those are its regular episodes.
+            return !shared || !(RegularContentRegex.IsMatch(name) || match.Value.StartsWith("ona", StringComparison.OrdinalIgnoreCase));
+        }
+
+        private static bool HasExplicitEpisode(string relativePath)
+        {
+            var fileName = Path.GetFileNameWithoutExtension(Normalize(relativePath));
+
+            return ExplicitEpisodeRegex.IsMatch(fileName) || Parser.Parser.ParseTitle(fileName)?.IsDaily == true;
+        }
+
+        // The show itself can be called "Extras" or "Special A"
+        private static string WithoutSeriesTitle(Series series, string name)
+        {
+            name = LeadingGroupRegex.Replace(name, string.Empty);
+
+            var title = Clean(series.Title);
+
+            if (title.Length == 0)
+            {
+                return name;
+            }
+
+            var titleRegex = new Regex("(?<![a-z0-9])" + title.Replace(" ", "[^a-z0-9]+") + "(?![a-z0-9])", RegexOptions.IgnoreCase);
+
+            return titleRegex.Replace(name, string.Empty, 1);
+        }
+
+        private static string GetSharedDirectory(List<TorrentFileSelection> videos)
+        {
+            if (videos.Empty())
+            {
+                return string.Empty;
+            }
+
+            var shared = GetDirectory(videos[0].RelativePath);
+
+            while (shared.Length > 0 && !videos.All(v => Normalize(v.RelativePath).StartsWith(shared + "/", StringComparison.Ordinal)))
+            {
+                shared = GetDirectory(shared);
+            }
+
+            return shared;
         }
 
         private static int? GetSeason(Series series, string relativePath)

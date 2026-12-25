@@ -138,6 +138,38 @@ namespace NzbDrone.Core.Test.Download.PartialPacks
             result.WantedFiles.Should().BeEquivalentTo(new[] { 1, 2, 3 });
         }
 
+        [TestCase("Pack/Season 2/Series OVA 01.mkv")]
+        [TestCase("Pack/Season 2/Series - Special 3.mkv")]
+        [TestCase("Pack/Season 2/OVA/finale.mkv")]
+        [TestCase("Pack/Season 2/Series NCOP1.mkv")]
+        [TestCase("Pack/Season 2/NC/Opening.mkv")]
+        public void should_not_guess_that_ovas_and_specials_are_wanted_episodes(string path)
+        {
+            var files = Files(
+                "Pack/Season 2/Series.S02E01.mkv",
+                "Pack/Season 2/Series.S02E02.mkv",
+                path);
+
+            var result = Subject.Select(_series, Season(2), files);
+
+            result.WantedFiles.Should().BeEquivalentTo(new[] { 0, 1 });
+        }
+
+        [TestCase("Pack/OVA/05.mkv")]
+        [TestCase("Pack/OVA/Series 05.mkv")]
+        [TestCase("Pack/NC/Episode 2.mkv")]
+        public void should_not_match_numbered_files_in_ova_folders_to_episodes(string path)
+        {
+            var files = Files(
+                "Pack/Season 1/Series.S01E01.mkv",
+                "Pack/Season 1/Series.S01E02.mkv",
+                path);
+
+            var result = Subject.Select(_series, Season(1), files);
+
+            result.WantedFiles.Should().BeEquivalentTo(new[] { 0, 1 });
+        }
+
         [Test]
         public void should_skip_files_that_cannot_be_parsed_when_every_wanted_episode_was_found()
         {
@@ -315,7 +347,7 @@ namespace NzbDrone.Core.Test.Download.PartialPacks
             var files = Files(
                 "Pack/Season 2/Series.S02E01.mkv",
                 "Pack/Season 2/Series.S02E02.mkv",
-                "Pack/Season 2/bonus.mkv",
+                "Pack/Season 2/finale.mkv",
                 "Pack/Season 3/Series.S03E26.mkv",
                 "Pack/Series.S03E27.mkv");
 
@@ -344,13 +376,131 @@ namespace NzbDrone.Core.Test.Download.PartialPacks
         {
             var files = Files(
                 "Pack/Season 1/Series.S01E01.mkv",
-                "Pack/Season 3/bonus.mkv",
-                "Pack/extra.mkv");
+                "Pack/Season 3/finale.mkv",
+                "Pack/reunion.mkv");
 
             var result = Subject.Select(_series, Season(3), files);
 
             result.Matched.Should().BeFalse();
             result.OnlyOtherEpisodes.Should().BeFalse();
+        }
+
+        private List<int> WantedOf(string seriesTitle, params string[] paths)
+        {
+            _series.Title = seriesTitle;
+
+            return Subject.Select(_series, _episodes.Where(e => e.SeasonNumber > 0).Select(e => e.Id).ToList(), Files(paths)).WantedFiles.OrderBy(i => i).ToList();
+        }
+
+        // Regular episodes whose names or folders look a little like a special
+        [TestCase("Extras", "Extras.S01.1080p/Extras.S01E02.1080p.mkv")]
+        [TestCase("Extras", "Extras/Season 1/02.mkv")]
+        [TestCase("Extras", "Extras/Extras 02.mkv")]
+        [TestCase("Trailer Park Boys", "Trailer Park Boys/Season 1/Trailer Park Boys 02.mkv")]
+        [TestCase("Trailer Park Boys", "Trailer.Park.Boys.S01-S03/Trailer.Park.Boys.S01E02.mkv")]
+        [TestCase("S.A: Special A", "[Group] Special A [BD 1080p]/[Group] Special A - 02 [1080p].mkv")]
+        [TestCase("Special Ops: Lioness", "Special.Ops.Lioness.S01/Special.Ops.Lioness.S01E02.mkv")]
+        [TestCase("Show", "[Group] Show (01-09 + OVA) [1080p]/[Group] Show - 02 [1080p].mkv")]
+        [TestCase("Show", "[Group] Show + OVA + Specials [BD]/[Group] Show - 02.mkv")]
+        [TestCase("Show", "[Group] Show TV+OVA+Movie/Show 02.mkv")]
+        [TestCase("Show", "[Group] Show S01-S03 OVA Specials [BD]/Show - 02.mkv")]
+        [TestCase("Show", "Show S01-S03 + Extras/Season 1/02.mkv")]
+        [TestCase("Show", "Show Complete Series Extras/Season 1/02 - Name.mkv")]
+        [TestCase("Show", "Show/Season 1 + OVA/02.mkv")]
+        [TestCase("Show", "[SP-Subs] Show/[SP-Subs] Show - 02 [ABCD1234].mkv")]
+        [TestCase("Show", "Show/Season 1/02 - Special Training.mkv")]
+        [TestCase("Show", "Show/Season 1/02 - Special.mkv")]
+        [TestCase("Show", "Show/Season 1/02 - Extra Credit.mkv")]
+        [TestCase("Show", "Show/Season 1/Episode 2 - The Christmas Special.mkv")]
+        [TestCase("Show", "Show/Show 1x02 Special.mkv")]
+        [TestCase("Show", "Show/Show.S01E02.Bonus.mkv")]
+        [TestCase("Show", "Show/Show - 02v2 [1080p].mkv")]
+        [TestCase("Show", "Show (ONA)/Show (ONA) - 02.mkv")]
+        [TestCase("Casanova", "Casanova/Casanova 02.mkv")]
+        [TestCase("Nova Once Prince", "Nova Once Prince/Season 1/Nova Once Prince 02.mkv")]
+        [TestCase("NCIS", "NCIS/Season 1/NCIS 02.mkv")]
+        public void should_keep_regular_episodes_with_names_like_specials(string seriesTitle, string path)
+        {
+            WantedOf(seriesTitle, path).Should().BeEquivalentTo(new[] { 0 });
+        }
+
+        // Next to a regular episode, with every other episode still missing
+        [TestCase("Show/OVA/02.mkv")]
+        [TestCase("Show/OVA/Show - 02 [1080p].mkv")]
+        [TestCase("Show/OVAs/Episode 2.mkv")]
+        [TestCase("Show/[Group] Show OVA [BD]/02.mkv")]
+        [TestCase("Show/Season 1/OVA/02.mkv")]
+        [TestCase("Show/Season 1 OVA/02.mkv")]
+        [TestCase("Show/NC/02.mkv")]
+        [TestCase("Show/NC/Show - Opening.mkv")]
+        [TestCase("Show/NCOP & NCED/02.mkv")]
+        [TestCase("Show/OVA + Specials/02.mkv")]
+        [TestCase("Show/Specials/02.mkv")]
+        [TestCase("Show/Extras/Season 1/02.mkv")]
+        [TestCase("Show/Season 0/02.mkv")]
+        [TestCase("Show/Season 1/Show OVA 2.mkv")]
+        [TestCase("Show/Season 1/Show - OVA2.mkv")]
+        [TestCase("Show/Season 1/Show - NCOP2.mkv")]
+        [TestCase("Show/Season 1/Show - NCED 02v2 [1080p].mkv")]
+        [TestCase("Show/Season 1/Show - Creditless Ending 2.mkv")]
+        [TestCase("Show/Season 1/Show - SP2.mkv")]
+        [TestCase("Show/Season 1/Show - Special 2 [1080p].mkv")]
+        [TestCase("Show/Season 1/Show - PV2.mkv")]
+        [TestCase("Show/OVA/Show S01E01.mkv")]
+        public void should_skip_specials_next_to_regular_episodes(string path)
+        {
+            WantedOf("Show", "Show/Season 1/Show S01E01.mkv", path).Should().BeEquivalentTo(new[] { 0 });
+        }
+
+        [Test]
+        public void should_use_an_explicitly_numbered_file_in_an_ova_folder_when_nothing_else_has_the_episode()
+        {
+            WantedOf("Show", "Show/Season 1/Show S01E01.mkv", "Show/OVA/Show S01E02.mkv").Should().BeEquivalentTo(new[] { 0, 1 });
+        }
+
+        [Test]
+        public void should_keep_an_episode_that_is_titled_like_a_special()
+        {
+            GivenEpisodeTitle(1, 2, "The Special");
+
+            WantedOf("Show", "Show/Season 1/Show S01E01.mkv", "Show/Season 1/The Special.mkv").Should().BeEquivalentTo(new[] { 0, 1 });
+        }
+
+        [TestCase("Show/Season 0/02.mkv")]
+        [TestCase("Show/Specials/Show S00E02.mkv")]
+        public void should_select_a_wanted_special(string path)
+        {
+            _series.Title = "Show";
+            _episodes.Add(new Episode { Id = 100, SeriesId = 1, SeasonNumber = 0, EpisodeNumber = 2, Title = "Beach" });
+
+            var result = Subject.Select(_series, new List<int> { 100 }, Files("Show/Season 1/Show S01E01.mkv", path));
+
+            result.WantedFiles.Should().BeEquivalentTo(new[] { 1 });
+        }
+
+        [Test]
+        public void should_not_guess_that_a_tiny_file_is_a_missing_episode()
+        {
+            var files = Files("Pack/Season 2/Series.S02E01.mkv", "Pack/Season 2/finale.mkv", "Pack/Season 2/opening.mkv");
+            files[2].Size = 100;
+
+            Subject.Select(_series, Season(2), files).WantedFiles.Should().BeEquivalentTo(new[] { 0, 1 });
+        }
+
+        [Test]
+        public void should_not_get_subtitles_of_a_skipped_ova_folder()
+        {
+            var files = Files("Pack/Series.S02E01.mkv", "Pack/OVA/01.mkv", "Pack/OVA/01.ass", "Pack/Subs/Series.S02E01.ass");
+
+            Subject.Select(_series, Season(2), files).WantedFiles.Should().BeEquivalentTo(new[] { 0, 3 });
+        }
+
+        [Test]
+        public void should_tell_when_a_pack_has_only_other_episodes_and_extras()
+        {
+            var files = Files("Pack/Season 1/Series.S01E01.mkv", "Pack/OVA/01.mkv", "Pack/NC/Opening.mkv");
+
+            Subject.Select(_series, Season(3), files).OnlyOtherEpisodes.Should().BeTrue();
         }
     }
 }
