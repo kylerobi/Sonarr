@@ -214,7 +214,7 @@ namespace NzbDrone.Core.Download
 
         private async Task SelectWantedFiles(RemoteEpisode remoteEpisode, IDownloadClient downloadClient, string downloadId)
         {
-            if (!remoteEpisode.IsPartialPack || downloadClient is not ISelectTorrentFiles)
+            if (!(remoteEpisode.IsPartialPack || remoteEpisode.SkipPackExtras) || downloadClient is not ISelectTorrentFiles)
             {
                 return;
             }

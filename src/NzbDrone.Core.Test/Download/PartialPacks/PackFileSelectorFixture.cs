@@ -62,6 +62,39 @@ namespace NzbDrone.Core.Test.Download.PartialPacks
         }
 
         [Test]
+        public void should_find_extra_videos_and_their_files_in_a_pack_downloaded_whole()
+        {
+            var files = Files(
+                "Series S01/Series S01E01.mkv",
+                "Series S01/Series S01E02.mkv",
+                "Series S01/NC/Series NCOP1.mkv",
+                "Series S01/NC/Series NCED1.mkv",
+                "Series S01/NC/readme.txt",
+                "Series S01/Series NCOD 01.mkv",
+                "Series S01/Series S01E01.srt");
+
+            var extras = Subject.FindExtraFiles(_series, files);
+
+            extras.Should().BeEquivalentTo(new[] { 2, 3, 4, 5 });
+        }
+
+        [Test]
+        public void should_never_skip_every_video_as_an_extra()
+        {
+            var files = Files("Series OVA 1.mkv", "Series OVA 2.mkv");
+
+            Subject.FindExtraFiles(_series, files).Should().BeEmpty();
+        }
+
+        [Test]
+        public void should_keep_specials_that_name_their_episode()
+        {
+            var files = Files("Series S01E01.mkv", "Series S01E02.mkv", "Series S00E01 OVA.mkv");
+
+            Subject.FindExtraFiles(_series, files).Should().BeEmpty();
+        }
+
+        [Test]
         public void should_select_only_the_files_of_the_wanted_season()
         {
             var files = Files(

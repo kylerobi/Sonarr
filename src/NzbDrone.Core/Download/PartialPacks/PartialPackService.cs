@@ -142,6 +142,9 @@ namespace NzbDrone.Core.Download.PartialPacks
 
             if (wanted.Empty() || wanted.Count == remoteEpisode.Episodes.Count)
             {
+                // Downloaded whole, but not the OVAs, openings and other extras in it
+                remoteEpisode.SkipPackExtras = true;
+
                 return;
             }
 
@@ -153,7 +156,7 @@ namespace NzbDrone.Core.Download.PartialPacks
 
         public bool ApplyFileSelection(IDownloadClient downloadClient, string downloadId, RemoteEpisode remoteEpisode)
         {
-            if (!remoteEpisode.IsPartialPack || downloadClient is not ISelectTorrentFiles fileSelector)
+            if (downloadClient is not ISelectTorrentFiles fileSelector || !(remoteEpisode.IsPartialPack || remoteEpisode.SkipPackExtras))
             {
                 return true;
             }
@@ -165,6 +168,22 @@ namespace NzbDrone.Core.Download.PartialPacks
                 _logger.Debug("File list of {0} isn't available yet", remoteEpisode.Release?.Title ?? downloadId);
 
                 return false;
+            }
+
+            if (!remoteEpisode.IsPartialPack)
+            {
+                var extras = _packFileSelector.FindExtraFiles(remoteEpisode.Series, files)
+                                              .Where(index => files.Any(f => f.Index == index && f.Wanted))
+                                              .ToList();
+
+                if (extras.Any())
+                {
+                    fileSelector.SetTorrentFilesWanted(downloadId, extras, false);
+
+                    _logger.Info("Skipping {0} OVA, opening and extra files of {1}", extras.Count, remoteEpisode.Release?.Title ?? downloadId);
+                }
+
+                return true;
             }
 
             var wantedEpisodeIds = remoteEpisode.Episodes.Select(e => e.Id).ToList();

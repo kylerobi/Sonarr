@@ -25,6 +25,12 @@ namespace NzbDrone.Core.Parser.Model
         /// </summary>
         public List<Episode> PackEpisodes { get; set; }
         public bool IsPartialPack => PackEpisodes != null;
+
+        /// <summary>
+        /// Set on a multi-season or full-season torrent that is downloaded whole (every episode is wanted, or none),
+        /// so only its OVAs, openings and other extras are turned off.
+        /// </summary>
+        public bool SkipPackExtras { get; set; }
         public bool EpisodeRequested { get; set; }
         public bool DownloadAllowed { get; set; }
         public TorrentSeedConfiguration SeedConfiguration { get; set; }
