@@ -22,6 +22,16 @@ namespace NzbDrone.Core.IndexerSearch.Definitions
         public virtual bool UserInvokedSearch { get; set; }
         public virtual bool InteractiveSearch { get; set; }
 
+        /// <summary>
+        /// Also ask indexers for the whole series, to find multi-season packs.
+        /// </summary>
+        public bool SearchForMultiSeasonPacks { get; set; }
+
+        /// <summary>
+        /// Only the multi-season pack queries, for a second search after the usual one found nothing.
+        /// </summary>
+        public bool MultiSeasonPackQueriesOnly { get; set; }
+
         public List<string> AllSceneTitles => SceneTitles.Concat(CleanSceneTitles).Distinct().ToList();
         public List<string> CleanSceneTitles => SceneTitles.Select(GetCleanSceneTitle).Distinct().ToList();
 

@@ -46,6 +46,8 @@ namespace NzbDrone.Core.Download.Clients.QBittorrent
 
         [JsonProperty(PropertyName = "last_activity")] // Timestamp in unix seconds when a chunk was last downloaded/uploaded
         public long LastActivity { get; set; }
+
+        public string Tags { get; set; } // Comma separated tags of the torrent
     }
 
     public class QBittorrentTorrentProperties
@@ -61,6 +63,14 @@ namespace NzbDrone.Core.Download.Clients.QBittorrent
 
     public class QBittorrentTorrentFile
     {
+        public int? Index { get; set; } // File index (2.8.2+), otherwise the position in the list
+
         public string Name { get; set; }
+
+        public long Size { get; set; } // File size (bytes)
+
+        public double Progress { get; set; } // File progress (%/100)
+
+        public int Priority { get; set; } // 0 = do not download
     }
 }

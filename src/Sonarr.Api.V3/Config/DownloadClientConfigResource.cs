@@ -1,4 +1,5 @@
 using NzbDrone.Core.Configuration;
+using NzbDrone.Core.Download.PartialPacks;
 using Sonarr.Http.REST;
 
 namespace Sonarr.Api.V3.Config
@@ -10,6 +11,10 @@ namespace Sonarr.Api.V3.Config
         public bool EnableCompletedDownloadHandling { get; set; }
         public bool AutoRedownloadFailed { get; set; }
         public bool AutoRedownloadFailedFromInteractiveSearch { get; set; }
+        public bool PartialMultiSeasonPacks { get; set; }
+        public MultiSeasonPackPreference MultiSeasonPackPreference { get; set; }
+        public bool ReuseMultiSeasonPacks { get; set; }
+        public bool PreferMultiSeasonPacksOverQuality { get; set; }
     }
 
     public static class DownloadClientConfigResourceMapper
@@ -22,7 +27,11 @@ namespace Sonarr.Api.V3.Config
 
                 EnableCompletedDownloadHandling = model.EnableCompletedDownloadHandling,
                 AutoRedownloadFailed = model.AutoRedownloadFailed,
-                AutoRedownloadFailedFromInteractiveSearch = model.AutoRedownloadFailedFromInteractiveSearch
+                AutoRedownloadFailedFromInteractiveSearch = model.AutoRedownloadFailedFromInteractiveSearch,
+                PartialMultiSeasonPacks = model.PartialMultiSeasonPacks,
+                MultiSeasonPackPreference = model.MultiSeasonPackPreference,
+                ReuseMultiSeasonPacks = model.ReuseMultiSeasonPacks,
+                PreferMultiSeasonPacksOverQuality = model.PreferMultiSeasonPacksOverQuality
             };
         }
     }

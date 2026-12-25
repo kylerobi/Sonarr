@@ -1,5 +1,6 @@
 using FluentAssertions;
 using NUnit.Framework;
+using NzbDrone.Core.Parser.Model;
 using NzbDrone.Core.Test.Framework;
 
 namespace NzbDrone.Core.Test.ParserTests
@@ -151,6 +152,32 @@ namespace NzbDrone.Core.Test.ParserTests
         {
             var result = Parser.Parser.ParseTitle("Season 3");
             result.Should().BeNull();
+        }
+
+        [TestCase("Series.Title.Complete.Series.1080p.BluRay.x265-GRP", "Series Title")]
+        [TestCase("Series Title (2005) Complete Collection 720p WEB-DL", "Series Title (2005)")]
+        [TestCase("Series.Title.All.Seasons.1080p.WEB-DL.x264-GRP", "Series Title")]
+        [TestCase("Series Title - The Complete Series [BD 1080p]", "Series Title")]
+        [TestCase("Series.Title.Boxset.480p.DVDRip", "Series Title")]
+        [TestCase("Series.Title.Integrale.FRENCH.1080p", "Series Title")]
+        public void should_parse_complete_series_without_season_numbers(string postTitle, string title)
+        {
+            var result = Parser.Parser.ParseTitle(postTitle);
+
+            result.Should().NotBeNull();
+            result.SeriesTitle.Should().Be(title);
+            result.IsCompleteSeries.Should().BeTrue();
+            result.IsMultiSeason.Should().BeTrue();
+            result.FullSeason.Should().BeTrue();
+            result.SeasonNumbers.Should().BeEmpty();
+            result.ReleaseType.Should().Be(ReleaseType.MultiSeasonPack);
+        }
+
+        [TestCase("Series.Title.S01.Complete.720p")]
+        [TestCase("Series.Title.S01E02.Complete.Series.720p")]
+        public void should_not_flag_titles_with_numbers_as_complete_series(string postTitle)
+        {
+            Parser.Parser.ParseTitle(postTitle)?.IsCompleteSeries.Should().NotBe(true);
         }
     }
 }

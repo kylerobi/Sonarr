@@ -1,5 +1,7 @@
 # AGENTS.md
 
+This is an independent fork. Never open pull requests, issues or comments at Sonarr/Sonarr for it. They belong in [this repository](https://github.com/kylerobi/Sonarr).
+
 This file provides guidance for AI coding agents contributing to this repository.
 
 ## Guardrails for GitHub-Facing Actions

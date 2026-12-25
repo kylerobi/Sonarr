@@ -1,6 +1,7 @@
 ﻿using System;
 using NLog;
 using NzbDrone.Core.Configuration;
+using NzbDrone.Core.Download.PartialPacks;
 using NzbDrone.Core.Download.TrackedDownloads;
 using NzbDrone.Core.Messaging.Events;
 
@@ -13,16 +14,19 @@ namespace NzbDrone.Core.Download
         private readonly IConfigService _configService;
         private readonly IProvideDownloadClient _downloadClientProvider;
         private readonly ITrackedDownloadService _trackedDownloadService;
+        private readonly IPartialPackService _partialPackService;
         private readonly Logger _logger;
 
         public DownloadEventHub(IConfigService configService,
             IProvideDownloadClient downloadClientProvider,
             ITrackedDownloadService trackedDownloadService,
+            IPartialPackService partialPackService,
             Logger logger)
         {
             _configService = configService;
             _downloadClientProvider = downloadClientProvider;
             _trackedDownloadService = trackedDownloadService;
+            _partialPackService = partialPackService;
             _logger = logger;
         }
 
@@ -40,6 +44,12 @@ namespace NzbDrone.Core.Download
             var definition = downloadClient.Definition as DownloadClientDefinition;
 
             if (!definition.RemoveFailedDownloads)
+            {
+                return;
+            }
+
+            // A pack that is partly downloaded stays in the client, only its unfinished files are stopped
+            if (_partialPackService.KeepFailedPack(trackedDownload))
             {
                 return;
             }

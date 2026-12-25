@@ -1,5 +1,9 @@
 # <img width="24px" src="./Logo/256.png" alt="Sonarr"></img> Sonarr
 
+> [!IMPORTANT]
+> This is an independent fork of Sonarr that adds multi-season and partial pack support. The Sonarr team has not reviewed or approved these changes.
+> Open pull requests and issues for it [in this repository](https://github.com/kylerobi/Sonarr), never at Sonarr/Sonarr (GitHub suggests that one by default, so set the base repository to `kylerobi/Sonarr`), and don't ask the Sonarr team for support with it.
+
 [![Translated](https://translate.servarr.com/widget/servarr/sonarr/svg-badge.svg)](https://translate.servarr.com/engage/servarr/)
 [![Backers on Open Collective](https://opencollective.com/Sonarr/backers/badge.svg)](#backers)
 [![Sponsors on Open Collective](https://opencollective.com/Sonarr/sponsors/badge.svg)](#sponsors)
@@ -21,7 +25,7 @@ Note: GitHub Issues are for Bugs and Feature Requests Only
 
 - [Forums](https://forums.sonarr.tv/)
 - [Discord](https://discord.gg/M6BvZn5)
-- [GitHub - Bugs and Feature Requests Only](https://github.com/Sonarr/Sonarr/issues)
+- [GitHub - Bugs and Feature Requests Only](https://github.com/kylerobi/Sonarr/issues)
 - [IRC](https://web.libera.chat/?channels=#sonarr)
 - [Reddit](https://www.reddit.com/r/sonarr)
 - [Wiki](https://wiki.servarr.com/sonarr)
@@ -46,7 +50,9 @@ Note: GitHub Issues are for Bugs and Feature Requests Only
 
 ### Development
 
-This project exists thanks to all the people who contribute. [Contribute](CONTRIBUTING.md).
+This fork is maintained by [kylerobi](https://github.com/kylerobi). [Contribute](CONTRIBUTING.md).
+
+It exists thanks to all the people who contribute to the original Sonarr:
 
 <a href="https://github.com/Sonarr/Sonarr/graphs/contributors"><img src="https://opencollective.com/Sonarr/contributors.svg?width=890&button=false" /></a>
 

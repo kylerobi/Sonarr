@@ -11,6 +11,20 @@ function MoreInfo() {
     <FieldSet legend={translate('MoreInfo')}>
       <DescriptionList>
         <DescriptionListItemTitle>
+          {translate('Contributors')}
+        </DescriptionListItemTitle>
+        <DescriptionListItemDescription>
+          <Link to="https://github.com/kylerobi">kylerobi</Link>
+          {` (${translate('ForkContributorRole')})`}
+        </DescriptionListItemDescription>
+        <DescriptionListItemDescription>
+          <Link to="https://github.com/Sonarr/Sonarr/graphs/contributors">
+            {translate('SonarrTeam')}
+          </Link>
+          {` (${translate('SonarrTeamRole')})`}
+        </DescriptionListItemDescription>
+
+        <DescriptionListItemTitle>
           {translate('HomePage')}
         </DescriptionListItemTitle>
         <DescriptionListItemDescription>
@@ -68,8 +82,17 @@ function MoreInfo() {
           {translate('Source')}
         </DescriptionListItemTitle>
         <DescriptionListItemDescription>
-          <Link to="https://github.com/Sonarr/Sonarr/">
-            github.com/Sonarr/Sonarr
+          <Link to="https://github.com/kylerobi/Sonarr">
+            github.com/kylerobi/Sonarr
+          </Link>
+        </DescriptionListItemDescription>
+
+        <DescriptionListItemTitle>
+          {translate('PullRequests')}
+        </DescriptionListItemTitle>
+        <DescriptionListItemDescription>
+          <Link to="https://github.com/kylerobi/Sonarr/pulls">
+            github.com/kylerobi/Sonarr/pulls
           </Link>
         </DescriptionListItemDescription>
 
@@ -77,11 +100,8 @@ function MoreInfo() {
           {translate('FeatureRequests')}
         </DescriptionListItemTitle>
         <DescriptionListItemDescription>
-          <Link to="https://forums.sonarr.tv/">forums.sonarr.tv</Link>
-        </DescriptionListItemDescription>
-        <DescriptionListItemDescription>
-          <Link to="https://github.com/Sonarr/Sonarr/issues">
-            github.com/Sonarr/Sonarr/issues
+          <Link to="https://github.com/kylerobi/Sonarr/issues">
+            github.com/kylerobi/Sonarr/issues
           </Link>
         </DescriptionListItemDescription>
       </DescriptionList>

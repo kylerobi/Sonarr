@@ -1,0 +1,6 @@
+**/node_modules
+**/bin
+**/obj
+_output
+_tests
+.git

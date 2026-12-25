@@ -6,8 +6,10 @@ using System.Threading.Tasks;
 using NLog;
 using NzbDrone.Common.Extensions;
 using NzbDrone.Common.Instrumentation.Extensions;
+using NzbDrone.Core.Configuration;
 using NzbDrone.Core.DataAugmentation.Scene;
 using NzbDrone.Core.DecisionEngine;
+using NzbDrone.Core.Download.PartialPacks;
 using NzbDrone.Core.Exceptions;
 using NzbDrone.Core.Indexers;
 using NzbDrone.Core.IndexerSearch.Definitions;
@@ -32,6 +34,8 @@ namespace NzbDrone.Core.IndexerSearch
         private readonly ISeriesService _seriesService;
         private readonly IEpisodeService _episodeService;
         private readonly IMakeDownloadDecision _makeDownloadDecision;
+        private readonly IPartialPackService _partialPackService;
+        private readonly IConfigService _configService;
         private readonly Logger _logger;
 
         public ReleaseSearchService(IIndexerFactory indexerFactory,
@@ -39,6 +43,8 @@ namespace NzbDrone.Core.IndexerSearch
                                 ISeriesService seriesService,
                                 IEpisodeService episodeService,
                                 IMakeDownloadDecision makeDownloadDecision,
+                                IPartialPackService partialPackService,
+                                IConfigService configService,
                                 Logger logger)
         {
             _indexerFactory = indexerFactory;
@@ -46,6 +52,8 @@ namespace NzbDrone.Core.IndexerSearch
             _seriesService = seriesService;
             _episodeService = episodeService;
             _makeDownloadDecision = makeDownloadDecision;
+            _partialPackService = partialPackService;
+            _configService = configService;
             _logger = logger;
         }
 
@@ -59,6 +67,12 @@ namespace NzbDrone.Core.IndexerSearch
         public async Task<List<DownloadDecision>> EpisodeSearch(Episode episode, bool userInvokedSearch, bool interactiveSearch)
         {
             var series = _seriesService.GetSeries(episode.SeriesId);
+
+            if (!interactiveSearch && _partialPackService.DownloadFromExistingPacks(series, new List<Episode> { episode }).Any())
+            {
+                _logger.Debug("Episode is downloaded from a pack already in the download client, not searching");
+                return new List<DownloadDecision>();
+            }
 
             if (series.SeriesType == SeriesTypes.Daily)
             {
@@ -115,6 +129,23 @@ namespace NzbDrone.Core.IndexerSearch
         {
             var series = _seriesService.GetSeries(seriesId);
 
+            if (!interactiveSearch)
+            {
+                var wanted = monitoredOnly ? episodes.Where(e => e.Monitored).ToList() : episodes;
+                var fromPack = _partialPackService.DownloadFromExistingPacks(series, wanted).Select(e => e.Id).ToHashSet();
+
+                if (fromPack.Any())
+                {
+                    episodes = episodes.Where(e => !fromPack.Contains(e.Id)).ToList();
+
+                    if (!episodes.Any(e => !e.HasFile && (e.Monitored || !monitoredOnly)))
+                    {
+                        _logger.Debug("Every missing episode of season {0} is downloaded from a pack already in the download client, not searching", seasonNumber);
+                        return new List<DownloadDecision>();
+                    }
+                }
+            }
+
             if (series.SeriesType == SeriesTypes.Anime)
             {
                 return await SearchAnimeSeason(series, episodes, monitoredOnly, userInvokedSearch, interactiveSearch);
@@ -152,7 +183,7 @@ namespace NzbDrone.Core.IndexerSearch
                     var searchSpec = Get<SeasonSearchCriteria>(series, mapping, monitoredOnly, userInvokedSearch, interactiveSearch);
                     searchSpec.SeasonNumber = mapping.SeasonNumber;
 
-                    var decisions = await Dispatch(indexer => indexer.Fetch(searchSpec), searchSpec);
+                    var decisions = await DispatchWithMultiSeasonPacks(indexer => indexer.Fetch(searchSpec), searchSpec);
                     downloadDecisions.AddRange(decisions);
                 }
             }
@@ -344,7 +375,10 @@ namespace NzbDrone.Core.IndexerSearch
                 searchSpec.SeasonNumber = mapping.SeasonNumber;
                 searchSpec.EpisodeNumber = mapping.EpisodeNumber;
 
-                var decisions = await Dispatch(indexer => indexer.Fetch(searchSpec), searchSpec);
+                // Packs are only grabbed automatically for season searches, but interactive search shows them for an episode too
+                var decisions = interactiveSearch
+                    ? await DispatchWithMultiSeasonPacks(indexer => indexer.Fetch(searchSpec), searchSpec)
+                    : await Dispatch(indexer => indexer.Fetch(searchSpec), searchSpec);
                 downloadDecisions.AddRange(decisions);
             }
 
@@ -578,6 +612,65 @@ namespace NzbDrone.Core.IndexerSearch
             }
 
             return _makeDownloadDecision.GetSearchDecision(reports, criteriaBase).ToList();
+        }
+
+        private async Task<List<DownloadDecision>> DispatchWithMultiSeasonPacks(Func<IIndexer, Task<IList<ReleaseInfo>>> searchAction, SearchCriteriaBase criteriaBase)
+        {
+            if (!_configService.PartialMultiSeasonPacks)
+            {
+                return await Dispatch(searchAction, criteriaBase);
+            }
+
+            // Preferences that favour packs search for packs first and only search the usual way when no usable pack is found.
+            // The others search the usual way first and only look for packs when nothing usable was found.
+            var packsFirst = _configService.MultiSeasonPackPreference is MultiSeasonPackPreference.PreferFewestPacks or MultiSeasonPackPreference.PreferMultiSeasonPacks;
+
+            // Interactive search shows every kind of release, so packs are searched for along with the usual queries
+            if (packsFirst && criteriaBase.InteractiveSearch)
+            {
+                criteriaBase.SearchForMultiSeasonPacks = true;
+
+                try
+                {
+                    return await Dispatch(searchAction, criteriaBase);
+                }
+                finally
+                {
+                    criteriaBase.SearchForMultiSeasonPacks = false;
+                }
+            }
+
+            var first = await DispatchSearch(searchAction, criteriaBase, packsFirst);
+            var found = packsFirst
+                ? first.Any(d => d.Approved && d.RemoteEpisode.ParsedEpisodeInfo.IsMultiSeason)
+                : first.Any(d => d.Approved);
+
+            if (found)
+            {
+                return first;
+            }
+
+            _logger.Debug(packsFirst ? "No usable multi-season pack found for {0}, searching for other releases" : "Nothing usable found for {0}, searching for multi-season packs", criteriaBase);
+
+            first.AddRange(await DispatchSearch(searchAction, criteriaBase, !packsFirst));
+
+            return first;
+        }
+
+        private async Task<List<DownloadDecision>> DispatchSearch(Func<IIndexer, Task<IList<ReleaseInfo>>> searchAction, SearchCriteriaBase criteriaBase, bool multiSeasonPacks)
+        {
+            criteriaBase.SearchForMultiSeasonPacks = multiSeasonPacks;
+            criteriaBase.MultiSeasonPackQueriesOnly = multiSeasonPacks;
+
+            try
+            {
+                return await Dispatch(searchAction, criteriaBase);
+            }
+            finally
+            {
+                criteriaBase.SearchForMultiSeasonPacks = false;
+                criteriaBase.MultiSeasonPackQueriesOnly = false;
+            }
         }
 
         private async Task<IList<ReleaseInfo>> DispatchIndexer(Func<IIndexer, Task<IList<ReleaseInfo>>> searchAction, IIndexer indexer, SearchCriteriaBase criteriaBase)

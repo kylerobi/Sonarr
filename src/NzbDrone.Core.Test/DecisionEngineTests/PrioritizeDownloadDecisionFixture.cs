@@ -8,6 +8,7 @@ using NUnit.Framework;
 using NzbDrone.Common.Extensions;
 using NzbDrone.Core.Configuration;
 using NzbDrone.Core.DecisionEngine;
+using NzbDrone.Core.Download.PartialPacks;
 using NzbDrone.Core.Indexers;
 using NzbDrone.Core.Languages;
 using NzbDrone.Core.Parser.Model;
@@ -661,6 +662,140 @@ namespace NzbDrone.Core.Test.DecisionEngineTests
             qualifiedReports.Skip(1).First().RemoteEpisode.Should().Be(remoteEpisode2);
             qualifiedReports.Skip(2).First().RemoteEpisode.Should().Be(remoteEpisode1);
             qualifiedReports.Last().RemoteEpisode.Should().Be(remoteEpisode3);
+        }
+
+        private RemoteEpisode GivenSeasonRelease(Quality quality, int episodeCount)
+        {
+            var remoteEpisode = GivenRemoteEpisode(Enumerable.Range(1, episodeCount).Select(GivenEpisode).ToList(), new QualityModel(quality), Language.English, downloadProtocol: DownloadProtocol.Torrent);
+            remoteEpisode.ParsedEpisodeInfo.SeasonNumbers = [2];
+            remoteEpisode.ParsedEpisodeInfo.FullSeason = true;
+            remoteEpisode.Release.Title = "Season";
+
+            return remoteEpisode;
+        }
+
+        private RemoteEpisode GivenPartialPack(Quality quality, int wantedEpisodeCount)
+        {
+            var remoteEpisode = GivenRemoteEpisode(Enumerable.Range(1, wantedEpisodeCount).Select(GivenEpisode).ToList(), new QualityModel(quality), Language.English, downloadProtocol: DownloadProtocol.Torrent);
+            remoteEpisode.ParsedEpisodeInfo.SeasonNumbers = [1, 2, 3];
+            remoteEpisode.ParsedEpisodeInfo.FullSeason = true;
+            remoteEpisode.PackEpisodes = Enumerable.Range(1, 30).Select(GivenEpisode).ToList();
+            remoteEpisode.Release.Title = "Pack";
+
+            return remoteEpisode;
+        }
+
+        private void GivenMultiSeasonPackPreference(MultiSeasonPackPreference preference)
+        {
+            GivenPreferredDownloadProtocol(DownloadProtocol.Torrent);
+
+            Mocker.GetMock<IConfigService>().SetupGet(s => s.PartialMultiSeasonPacks).Returns(true);
+            Mocker.GetMock<IConfigService>().SetupGet(s => s.MultiSeasonPackPreference).Returns(preference);
+        }
+
+        private string Best(params RemoteEpisode[] remoteEpisodes)
+        {
+            var decisions = remoteEpisodes.Select(r => new DownloadDecision(r)).ToList();
+
+            return Subject.PrioritizeDecisions(decisions).First().RemoteEpisode.Release.Title;
+        }
+
+        [Test]
+        public void should_prefer_season_release_over_partial_pack_of_the_same_quality_by_default()
+        {
+            GivenMultiSeasonPackPreference(MultiSeasonPackPreference.PreferSeasonReleases);
+
+            Best(GivenPartialPack(Quality.WEBDL1080p, 20), GivenSeasonRelease(Quality.WEBDL1080p, 10)).Should().Be("Season");
+        }
+
+        [Test]
+        public void should_prefer_better_quality_partial_pack_by_default()
+        {
+            GivenMultiSeasonPackPreference(MultiSeasonPackPreference.PreferSeasonReleases);
+
+            Best(GivenPartialPack(Quality.WEBDL1080p, 20), GivenSeasonRelease(Quality.WEBDL720p, 10)).Should().Be("Pack");
+        }
+
+        [Test]
+        public void should_prefer_lower_quality_season_release_when_packs_are_only_a_fallback()
+        {
+            GivenMultiSeasonPackPreference(MultiSeasonPackPreference.OnlyWhenNoSeasonRelease);
+
+            Best(GivenPartialPack(Quality.WEBDL1080p, 20), GivenSeasonRelease(Quality.WEBDL720p, 10)).Should().Be("Season");
+        }
+
+        [Test]
+        public void should_prefer_pack_over_season_release_of_the_same_quality_when_preferring_multi_season_packs()
+        {
+            GivenMultiSeasonPackPreference(MultiSeasonPackPreference.PreferMultiSeasonPacks);
+
+            Best(GivenSeasonRelease(Quality.WEBDL1080p, 10), GivenPartialPack(Quality.WEBDL1080p, 3)).Should().Be("Pack");
+        }
+
+        [Test]
+        public void should_prefer_release_with_more_wanted_episodes_when_preferring_fewest_packs()
+        {
+            GivenMultiSeasonPackPreference(MultiSeasonPackPreference.PreferFewestPacks);
+
+            Best(GivenSeasonRelease(Quality.WEBDL1080p, 10), GivenPartialPack(Quality.WEBDL1080p, 20)).Should().Be("Pack");
+            Best(GivenSeasonRelease(Quality.WEBDL1080p, 10), GivenPartialPack(Quality.WEBDL1080p, 3)).Should().Be("Season");
+        }
+
+        [Test]
+        public void should_prefer_pack_covering_most_wanted_episodes_when_preferring_multi_season_packs()
+        {
+            GivenMultiSeasonPackPreference(MultiSeasonPackPreference.PreferMultiSeasonPacks);
+
+            var small = GivenPartialPack(Quality.WEBDL1080p, 10);
+            var big = GivenPartialPack(Quality.WEBDL1080p, 20);
+            big.Release.Title = "Big";
+
+            Best(small, big).Should().Be("Big");
+        }
+
+        [Test]
+        public void should_still_prefer_better_quality_when_preferring_multi_season_packs()
+        {
+            GivenMultiSeasonPackPreference(MultiSeasonPackPreference.PreferMultiSeasonPacks);
+
+            Best(GivenSeasonRelease(Quality.WEBDL1080p, 10), GivenPartialPack(Quality.WEBDL720p, 20)).Should().Be("Season");
+        }
+
+        [Test]
+        public void should_ignore_pack_preference_when_partial_packs_are_off()
+        {
+            GivenMultiSeasonPackPreference(MultiSeasonPackPreference.OnlyWhenNoSeasonRelease);
+            Mocker.GetMock<IConfigService>().SetupGet(s => s.PartialMultiSeasonPacks).Returns(false);
+
+            Best(GivenPartialPack(Quality.WEBDL1080p, 20), GivenSeasonRelease(Quality.WEBDL720p, 10)).Should().Be("Pack");
+        }
+
+        [TestCase(SeriesStatusType.Continuing, "Season")]
+        [TestCase(SeriesStatusType.Ended, "Pack")]
+        public void should_only_trust_complete_series_packs_of_ended_shows_to_cover_more(SeriesStatusType status, string expected)
+        {
+            GivenMultiSeasonPackPreference(MultiSeasonPackPreference.PreferFewestPacks);
+
+            var season = GivenSeasonRelease(Quality.WEBDL1080p, 10);
+            var pack = GivenPartialPack(Quality.WEBDL1080p, 20);
+            pack.ParsedEpisodeInfo.SeasonNumbers = [];
+            pack.ParsedEpisodeInfo.IsCompleteSeries = true;
+            pack.Series.Status = status;
+
+            Best(season, pack).Should().Be(expected);
+        }
+
+        [TestCase(MultiSeasonPackPreference.PreferMultiSeasonPacks, false, "Season")]
+        [TestCase(MultiSeasonPackPreference.PreferMultiSeasonPacks, true, "Pack")]
+        [TestCase(MultiSeasonPackPreference.PreferFewestPacks, false, "Season")]
+        [TestCase(MultiSeasonPackPreference.PreferFewestPacks, true, "Pack")]
+        [TestCase(MultiSeasonPackPreference.PreferSeasonReleases, true, "Season")]
+        public void should_rank_packs_above_quality_only_when_turned_on(MultiSeasonPackPreference preference, bool overQuality, string expected)
+        {
+            GivenMultiSeasonPackPreference(preference);
+            Mocker.GetMock<IConfigService>().SetupGet(s => s.PreferMultiSeasonPacksOverQuality).Returns(overQuality);
+
+            Best(GivenSeasonRelease(Quality.Bluray1080p, 10), GivenPartialPack(Quality.WEBDL720p, 20)).Should().Be(expected);
         }
     }
 }

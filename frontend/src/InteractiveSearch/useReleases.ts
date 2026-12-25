@@ -64,6 +64,7 @@ export interface ParsedInfo {
   releaseGroup: string;
   releaseHash: string;
   fullSeason: boolean;
+  isMultiSeason?: boolean;
   seasonNumbers: number[];
   seriesTitle: string;
   episodeNumbers: number[];
@@ -121,6 +122,17 @@ export const FILTERS: Filter[] = [
     filters: [
       {
         key: 'fullSeason',
+        value: [true],
+        type: 'equal',
+      },
+    ],
+  },
+  {
+    key: 'multi-season-pack',
+    label: () => translate('MultiSeasonPack'),
+    filters: [
+      {
+        key: 'multiSeason',
         value: [true],
         type: 'equal',
       },
@@ -261,7 +273,9 @@ const FILTER_PREDICATES = {
 
   multiSeason: (item: Release, value: boolean, type: FilterType) => {
     return applyFilterPredicate(
-      item.parsedInfo.fullSeason && item.parsedInfo.seasonNumbers.length > 1,
+      item.parsedInfo.isMultiSeason ??
+        (item.parsedInfo.fullSeason &&
+          item.parsedInfo.seasonNumbers.length > 1),
       value,
       type
     );

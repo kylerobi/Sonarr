@@ -1,0 +1,490 @@
+using System.Collections.Generic;
+using System.Linq;
+using FizzWare.NBuilder;
+using FluentAssertions;
+using Moq;
+using NUnit.Framework;
+using NzbDrone.Core.Configuration;
+using NzbDrone.Core.Datastore;
+using NzbDrone.Core.Download;
+using NzbDrone.Core.Download.PartialPacks;
+using NzbDrone.Core.Download.TrackedDownloads;
+using NzbDrone.Core.History;
+using NzbDrone.Core.Indexers;
+using NzbDrone.Core.IndexerSearch;
+using NzbDrone.Core.IndexerSearch.Definitions;
+using NzbDrone.Core.Messaging.Commands;
+using NzbDrone.Core.Messaging.Events;
+using NzbDrone.Core.Parser.Model;
+using NzbDrone.Core.Profiles.Qualities;
+using NzbDrone.Core.Test.Framework;
+using NzbDrone.Core.Tv;
+using NzbDrone.Test.Common;
+
+namespace NzbDrone.Core.Test.Download.PartialPacks
+{
+    public interface ISelectingDownloadClient : IDownloadClient, ISelectTorrentFiles
+    {
+    }
+
+    [TestFixture]
+    public class PartialPackServiceFixture : CoreTest<PartialPackService>
+    {
+        private RemoteEpisode _remoteEpisode;
+        private Mock<ISelectingDownloadClient> _downloadClient;
+        private List<TorrentFileSelection> _files;
+
+        [SetUp]
+        public void Setup()
+        {
+            var series = Builder<Series>.CreateNew()
+                                        .With(s => s.Id = 1)
+                                        .With(s => s.QualityProfile = new LazyLoaded<QualityProfile>(new QualityProfile()))
+                                        .Build();
+
+            var episodes = new List<Episode>();
+
+            for (var i = 1; i <= 6; i++)
+            {
+                episodes.Add(new Episode { Id = i, SeriesId = 1, SeasonNumber = i <= 3 ? 1 : 2, EpisodeNumber = i <= 3 ? i : i - 3, Monitored = i > 3 });
+            }
+
+            _remoteEpisode = new RemoteEpisode
+            {
+                Series = series,
+                Episodes = episodes,
+                ParsedEpisodeInfo = new ParsedEpisodeInfo { FullSeason = true, SeasonNumbers = [1, 2] },
+                Release = new ReleaseInfo { Title = "Series.S01-S02.1080p.WEB-DL-Group", DownloadProtocol = DownloadProtocol.Torrent }
+            };
+
+            _files = Enumerable.Range(0, 6)
+                               .Select(i => new TorrentFileSelection { Index = i, RelativePath = $"file{i}.mkv", Wanted = true })
+                               .ToList();
+
+            _downloadClient = new Mock<ISelectingDownloadClient>();
+            _downloadClient.Setup(c => c.GetTorrentFileSelection("HASH")).Returns(() => _files);
+
+            Mocker.GetMock<IConfigService>().SetupGet(c => c.PartialMultiSeasonPacks).Returns(true);
+
+            Mocker.GetMock<IPackMissingEpisodesRepository>().Setup(r => r.All()).Returns(new List<PackMissingEpisodes>());
+            Mocker.GetMock<IPackMissingEpisodesRepository>().Setup(r => r.Insert(It.IsAny<PackMissingEpisodes>())).Returns<PackMissingEpisodes>(m => m);
+            Mocker.SetConstant<IPackMissingEpisodesService>(Mocker.Resolve<PackMissingEpisodesService>());
+            Mocker.GetMock<IHistoryService>().Setup(h => h.FindByDownloadId(It.IsAny<string>())).Returns(new List<EpisodeHistory>());
+        }
+
+        private void GivenSelection(bool matched, params int[] wantedFiles)
+        {
+            var result = new PackFileSelectionResult { Matched = matched };
+            result.WantedFiles.UnionWith(wantedFiles);
+
+            Mocker.GetMock<IPackFileSelector>()
+                  .Setup(s => s.Select(It.IsAny<Series>(), It.IsAny<IReadOnlyCollection<int>>(), It.IsAny<List<TorrentFileSelection>>()))
+                  .Returns(result);
+        }
+
+        [Test]
+        public void should_narrow_to_monitored_missing_episodes()
+        {
+            Subject.NarrowToWantedEpisodes(_remoteEpisode, null);
+
+            _remoteEpisode.IsPartialPack.Should().BeTrue();
+            _remoteEpisode.Episodes.Select(e => e.Id).Should().BeEquivalentTo(new[] { 4, 5, 6 });
+            _remoteEpisode.PackEpisodes.Should().HaveCount(6);
+        }
+
+        [Test]
+        public void should_include_unmonitored_episodes_that_were_searched_for()
+        {
+            var criteria = new SeasonSearchCriteria { Episodes = _remoteEpisode.Episodes.Where(e => e.Id == 1).ToList() };
+
+            Subject.NarrowToWantedEpisodes(_remoteEpisode, criteria);
+
+            _remoteEpisode.Episodes.Select(e => e.Id).Should().BeEquivalentTo(new[] { 1, 4, 5, 6 });
+        }
+
+        [Test]
+        public void should_not_narrow_when_disabled()
+        {
+            Mocker.GetMock<IConfigService>().SetupGet(c => c.PartialMultiSeasonPacks).Returns(false);
+
+            Subject.NarrowToWantedEpisodes(_remoteEpisode, null);
+
+            _remoteEpisode.IsPartialPack.Should().BeFalse();
+            _remoteEpisode.Episodes.Should().HaveCount(6);
+        }
+
+        [Test]
+        public void should_not_narrow_usenet_releases()
+        {
+            _remoteEpisode.Release.DownloadProtocol = DownloadProtocol.Usenet;
+
+            Subject.NarrowToWantedEpisodes(_remoteEpisode, null);
+
+            _remoteEpisode.IsPartialPack.Should().BeFalse();
+        }
+
+        [Test]
+        public void should_not_narrow_a_single_season_pack()
+        {
+            _remoteEpisode.ParsedEpisodeInfo.SeasonNumbers = [2];
+
+            Subject.NarrowToWantedEpisodes(_remoteEpisode, null);
+
+            _remoteEpisode.IsPartialPack.Should().BeFalse();
+        }
+
+        [Test]
+        public void should_not_narrow_when_every_episode_is_wanted()
+        {
+            _remoteEpisode.Episodes.ForEach(e => e.Monitored = true);
+
+            Subject.NarrowToWantedEpisodes(_remoteEpisode, null);
+
+            _remoteEpisode.IsPartialPack.Should().BeFalse();
+        }
+
+        [Test]
+        public void should_not_narrow_when_no_episode_is_wanted()
+        {
+            _remoteEpisode.Episodes.ForEach(e => e.Monitored = false);
+
+            Subject.NarrowToWantedEpisodes(_remoteEpisode, null);
+
+            _remoteEpisode.IsPartialPack.Should().BeFalse();
+            _remoteEpisode.Episodes.Should().HaveCount(6);
+        }
+
+        [Test]
+        public void should_turn_off_unwanted_files_and_mark_the_torrent()
+        {
+            Subject.NarrowToWantedEpisodes(_remoteEpisode, null);
+            GivenSelection(true, 3, 4, 5);
+
+            Subject.ApplyFileSelection(_downloadClient.Object, "HASH", _remoteEpisode).Should().BeTrue();
+
+            _downloadClient.Verify(c => c.SetTorrentFilesWanted("HASH", It.Is<IReadOnlyCollection<int>>(l => l.SequenceEqual(new[] { 0, 1, 2 })), false), Times.Once());
+            _downloadClient.Verify(c => c.MarkTorrentFileSelectionApplied("HASH"), Times.Once());
+        }
+
+        [Test]
+        public void should_wait_when_the_file_list_is_not_available()
+        {
+            Subject.NarrowToWantedEpisodes(_remoteEpisode, null);
+            _files = new List<TorrentFileSelection>();
+
+            Subject.ApplyFileSelection(_downloadClient.Object, "HASH", _remoteEpisode).Should().BeFalse();
+
+            _downloadClient.Verify(c => c.SetTorrentFilesWanted(It.IsAny<string>(), It.IsAny<IReadOnlyCollection<int>>(), It.IsAny<bool>()), Times.Never());
+            _downloadClient.Verify(c => c.MarkTorrentFileSelectionApplied(It.IsAny<string>()), Times.Never());
+        }
+
+        [Test]
+        public void should_pause_and_ask_when_files_cannot_be_matched()
+        {
+            Subject.NarrowToWantedEpisodes(_remoteEpisode, null);
+            GivenSelection(false);
+
+            Subject.ApplyFileSelection(_downloadClient.Object, "HASH", _remoteEpisode).Should().BeTrue();
+
+            _downloadClient.Verify(c => c.SetTorrentFilesWanted(It.IsAny<string>(), It.IsAny<IReadOnlyCollection<int>>(), false), Times.Never());
+            _downloadClient.Verify(c => c.PauseTorrentForFileChoice("HASH"), Times.Once());
+
+            ExceptionVerification.ExpectedWarns(1);
+        }
+
+        [Test]
+        public void should_not_touch_a_release_that_is_wanted_as_a_whole()
+        {
+            Subject.ApplyFileSelection(_downloadClient.Object, "HASH", _remoteEpisode).Should().BeTrue();
+
+            _downloadClient.Verify(c => c.GetTorrentFileSelection(It.IsAny<string>()), Times.Never());
+        }
+
+        [Test]
+        public void should_keep_a_failed_pack_that_has_finished_files_and_stop_the_rest()
+        {
+            Subject.NarrowToWantedEpisodes(_remoteEpisode, null);
+
+            _files[3].Progress = 1;
+            _files[4].Progress = 0.4;
+            _files[5].Progress = 0;
+            _files.Take(3).ToList().ForEach(f => f.Wanted = false);
+
+            Mocker.GetMock<IProvideDownloadClient>().Setup(c => c.Get(5)).Returns(_downloadClient.Object);
+
+            var trackedDownload = new TrackedDownload
+            {
+                DownloadClient = 5,
+                DownloadItem = new DownloadClientItem { DownloadId = "HASH", Title = "Series.S01-S02" },
+                RemoteEpisode = _remoteEpisode
+            };
+
+            Subject.KeepFailedPack(trackedDownload).Should().BeTrue();
+
+            _downloadClient.Verify(c => c.SetTorrentFilesWanted("HASH", It.Is<IReadOnlyCollection<int>>(l => l.SequenceEqual(new[] { 4, 5 })), false), Times.Once());
+        }
+
+        [Test]
+        public void should_not_keep_a_failed_pack_without_finished_files()
+        {
+            Subject.NarrowToWantedEpisodes(_remoteEpisode, null);
+
+            Mocker.GetMock<IProvideDownloadClient>().Setup(c => c.Get(5)).Returns(_downloadClient.Object);
+
+            var trackedDownload = new TrackedDownload
+            {
+                DownloadClient = 5,
+                DownloadItem = new DownloadClientItem { DownloadId = "HASH", Title = "Series.S01-S02" },
+                RemoteEpisode = _remoteEpisode
+            };
+
+            Subject.KeepFailedPack(trackedDownload).Should().BeFalse();
+
+            _downloadClient.Verify(c => c.SetTorrentFilesWanted(It.IsAny<string>(), It.IsAny<IReadOnlyCollection<int>>(), It.IsAny<bool>()), Times.Never());
+        }
+
+        private TrackedDownload GivenTrackedPack(params int[] coveredEpisodeIds)
+        {
+            Subject.NarrowToWantedEpisodes(_remoteEpisode, null);
+
+            var result = new PackFileSelectionResult { Matched = true };
+            result.CoveredEpisodeIds.UnionWith(coveredEpisodeIds);
+
+            Mocker.GetMock<IPackFileSelector>()
+                  .Setup(s => s.Select(It.IsAny<Series>(), It.IsAny<IReadOnlyCollection<int>>(), It.IsAny<List<TorrentFileSelection>>()))
+                  .Returns(result);
+
+            Mocker.GetMock<IProvideDownloadClient>().Setup(c => c.Get(5)).Returns(_downloadClient.Object);
+            _downloadClient.Setup(c => c.IsTorrentFileSelectionApplied("HASH")).Returns(true);
+
+            return new TrackedDownload
+            {
+                DownloadClient = 5,
+                State = TrackedDownloadState.Downloading,
+                DownloadItem = new DownloadClientItem { DownloadId = "HASH", Title = _remoteEpisode.Release.Title, Status = DownloadItemStatus.Downloading },
+                RemoteEpisode = _remoteEpisode
+            };
+        }
+
+        [Test]
+        public void should_search_separately_for_wanted_episodes_the_pack_does_not_contain()
+        {
+            var trackedDownload = GivenTrackedPack(4, 5);
+
+            Subject.Handle(new TrackedDownloadRefreshedEvent(new List<TrackedDownload> { trackedDownload }));
+
+            trackedDownload.RemoteEpisode.Episodes.Select(e => e.Id).Should().BeEquivalentTo(new[] { 4, 5 });
+
+            Mocker.GetMock<IManageCommandQueue>()
+                  .Verify(c => c.Push(It.IsAny<MissingEpisodeSearchCommand>(), It.IsAny<CommandPriority>(), It.IsAny<CommandTrigger>()), Times.Never());
+
+            // Searched on the next refresh, when the queue no longer lists the missing episodes
+            Subject.Handle(new TrackedDownloadRefreshedEvent(new List<TrackedDownload>()));
+
+            Mocker.GetMock<IManageCommandQueue>()
+                  .Verify(c => c.Push(It.Is<MissingEpisodeSearchCommand>(m => m.SeriesId == 1), It.IsAny<CommandPriority>(), It.IsAny<CommandTrigger>()), Times.Once());
+        }
+
+        [Test]
+        public void should_not_want_missing_episodes_from_the_same_pack_again()
+        {
+            var trackedDownload = GivenTrackedPack(4, 5);
+            var episodes = _remoteEpisode.PackEpisodes;
+
+            Subject.Handle(new TrackedDownloadRefreshedEvent(new List<TrackedDownload> { trackedDownload }));
+
+            var again = new RemoteEpisode
+            {
+                Series = _remoteEpisode.Series,
+                Episodes = episodes,
+                ParsedEpisodeInfo = _remoteEpisode.ParsedEpisodeInfo,
+                Release = new ReleaseInfo { Title = _remoteEpisode.Release.Title, DownloadProtocol = DownloadProtocol.Torrent }
+            };
+
+            Subject.NarrowToWantedEpisodes(again, null);
+
+            again.Episodes.Select(e => e.Id).Should().BeEquivalentTo(new[] { 4, 5 });
+        }
+
+        [Test]
+        public void should_not_search_when_the_pack_has_every_wanted_episode()
+        {
+            var trackedDownload = GivenTrackedPack(4, 5, 6);
+
+            Subject.Handle(new TrackedDownloadRefreshedEvent(new List<TrackedDownload> { trackedDownload }));
+
+            trackedDownload.RemoteEpisode.Episodes.Should().HaveCount(3);
+
+            Mocker.GetMock<IManageCommandQueue>()
+                  .Verify(c => c.Push(It.IsAny<MissingEpisodeSearchCommand>(), It.IsAny<CommandPriority>(), It.IsAny<CommandTrigger>()), Times.Never());
+        }
+
+        [Test]
+        public void should_not_reuse_packs_when_turned_off()
+        {
+            Mocker.GetMock<IConfigService>().SetupGet(c => c.ReuseMultiSeasonPacks).Returns(false);
+
+            Subject.DownloadFromExistingPacks(_remoteEpisode.Series, _remoteEpisode.Episodes).Should().BeEmpty();
+
+            Mocker.GetMock<NzbDrone.Core.History.IHistoryService>()
+                  .Verify(c => c.GetBySeries(It.IsAny<int>(), It.IsAny<NzbDrone.Core.History.EpisodeHistoryEventType?>()), Times.Never());
+        }
+
+        [Test]
+        public void should_only_turn_on_files_of_a_pack_that_is_already_downloading_other_episodes()
+        {
+            Subject.NarrowToWantedEpisodes(_remoteEpisode, null);
+            GivenSelection(true, 3, 4, 5);
+
+            _files.ForEach(f => f.Wanted = f.Index < 2);
+            _downloadClient.Setup(c => c.IsTorrentFileSelectionApplied("HASH")).Returns(true);
+
+            Subject.ApplyFileSelection(_downloadClient.Object, "HASH", _remoteEpisode).Should().BeTrue();
+
+            _downloadClient.Verify(c => c.SetTorrentFilesWanted("HASH", It.Is<IReadOnlyCollection<int>>(l => l.SequenceEqual(new[] { 3, 4, 5 })), true), Times.Once());
+            _downloadClient.Verify(c => c.SetTorrentFilesWanted("HASH", It.IsAny<IReadOnlyCollection<int>>(), false), Times.Never());
+            _downloadClient.Verify(c => c.ContinueTorrent("HASH"), Times.Once());
+        }
+
+        [Test]
+        public void should_search_for_missing_episodes_only_once_across_refreshes()
+        {
+            var trackedDownload = GivenTrackedPack(4, 5);
+            var grabbed = trackedDownload.RemoteEpisode.Episodes.ToList();
+
+            Subject.Handle(new TrackedDownloadRefreshedEvent(new List<TrackedDownload> { trackedDownload }));
+
+            // A refresh tracks the download again from its history
+            trackedDownload.RemoteEpisode.Episodes = grabbed;
+            Subject.Handle(new TrackedDownloadRefreshedEvent(new List<TrackedDownload> { trackedDownload }));
+            Subject.Handle(new TrackedDownloadRefreshedEvent(new List<TrackedDownload> { trackedDownload }));
+
+            Mocker.GetMock<IManageCommandQueue>()
+                  .Verify(c => c.Push(It.IsAny<MissingEpisodeSearchCommand>(), It.IsAny<CommandPriority>(), It.IsAny<CommandTrigger>()), Times.Once());
+        }
+
+        [Test]
+        public void should_follow_files_chosen_in_the_download_client()
+        {
+            // Season 1 episode 1 was turned on in the download client as well
+            var trackedDownload = GivenTrackedPack(1, 4, 5, 6);
+
+            Subject.Handle(new TrackedDownloadRefreshedEvent(new List<TrackedDownload> { trackedDownload }));
+
+            trackedDownload.RemoteEpisode.Episodes.Select(e => e.Id).Should().BeEquivalentTo(new[] { 1, 4, 5, 6 });
+        }
+
+        [Test]
+        public void should_start_the_torrent_once_its_files_are_chosen()
+        {
+            Subject.NarrowToWantedEpisodes(_remoteEpisode, null);
+            GivenSelection(true, 3, 4, 5);
+
+            Subject.ApplyFileSelection(_downloadClient.Object, "HASH", _remoteEpisode);
+
+            _downloadClient.Verify(c => c.StartAfterFileSelection("HASH"), Times.Once());
+        }
+
+        private TrackedDownload GivenPackWaitingForFileChoice(bool onlyOtherEpisodes)
+        {
+            var trackedDownload = GivenTrackedPack();
+
+            Mocker.GetMock<IPackFileSelector>()
+                  .Setup(s => s.Select(It.IsAny<Series>(), It.IsAny<IReadOnlyCollection<int>>(), It.IsAny<List<TorrentFileSelection>>()))
+                  .Returns(new PackFileSelectionResult { Matched = false, OnlyOtherEpisodes = onlyOtherEpisodes });
+
+            _downloadClient.Setup(c => c.IsWaitingForFileChoice("HASH")).Returns(true);
+            trackedDownload.DownloadItem.Status = DownloadItemStatus.Paused;
+
+            return trackedDownload;
+        }
+
+        [Test]
+        public void should_remove_a_pack_without_any_wanted_episode_and_search_again()
+        {
+            var trackedDownload = GivenPackWaitingForFileChoice(true);
+            var packEpisodes = _remoteEpisode.PackEpisodes;
+
+            // The torrent's name in the download client isn't the title it was grabbed as
+            trackedDownload.DownloadItem.Title = "Series.S01-S02.Other.Name";
+            _remoteEpisode.Release.Title = "Series.S01-S02.Other.Name";
+
+            Mocker.GetMock<IHistoryService>()
+                  .Setup(h => h.FindByDownloadId("HASH"))
+                  .Returns(new List<EpisodeHistory> { new EpisodeHistory { EventType = EpisodeHistoryEventType.Grabbed, SourceTitle = "Series.Complete.Series.1080p.WEB-DL-Group" } });
+
+            Subject.Handle(new TrackedDownloadRefreshedEvent(new List<TrackedDownload> { trackedDownload }));
+
+            _downloadClient.Verify(c => c.RemoveItem(trackedDownload.DownloadItem, true), Times.Once());
+            trackedDownload.State.Should().Be(TrackedDownloadState.Ignored);
+            Mocker.GetMock<IEventAggregator>().Verify(e => e.PublishEvent(It.Is<DownloadIgnoredEvent>(d => d.DownloadId == "HASH")), Times.Once());
+            Mocker.GetMock<IPackMissingEpisodesRepository>().Verify(r => r.Insert(It.Is<PackMissingEpisodes>(m => m.EpisodeIds.Count == 3)), Times.AtLeastOnce());
+
+            Subject.Handle(new TrackedDownloadRefreshedEvent(new List<TrackedDownload>()));
+
+            Mocker.GetMock<IManageCommandQueue>()
+                  .Verify(c => c.Push(It.Is<MissingEpisodeSearchCommand>(m => m.SeriesId == 1), It.IsAny<CommandPriority>(), It.IsAny<CommandTrigger>()), Times.Once());
+
+            // Not wanted again for those episodes, but still for the episodes it has
+            var again = new RemoteEpisode
+            {
+                Series = _remoteEpisode.Series,
+                Episodes = packEpisodes,
+                ParsedEpisodeInfo = _remoteEpisode.ParsedEpisodeInfo,
+                Release = new ReleaseInfo { Title = "Series.Complete.Series.1080p.WEB-DL-Group", DownloadProtocol = DownloadProtocol.Torrent }
+            };
+
+            Subject.NarrowToWantedEpisodes(again, null);
+            again.Episodes.Should().BeEmpty();
+
+            packEpisodes.Where(e => e.SeasonNumber == 1).ToList().ForEach(e => e.Monitored = true);
+            again.Episodes = packEpisodes;
+            again.PackEpisodes = null;
+
+            Subject.NarrowToWantedEpisodes(again, null);
+            again.Episodes.Select(e => e.Id).Should().BeEquivalentTo(new[] { 1, 2, 3 });
+        }
+
+        [Test]
+        public void should_not_remove_a_pack_whose_files_could_be_wanted_episodes()
+        {
+            var trackedDownload = GivenPackWaitingForFileChoice(false);
+
+            Subject.Handle(new TrackedDownloadRefreshedEvent(new List<TrackedDownload> { trackedDownload }));
+
+            _downloadClient.Verify(c => c.RemoveItem(It.IsAny<DownloadClientItem>(), It.IsAny<bool>()), Times.Never());
+            trackedDownload.State.Should().Be(TrackedDownloadState.Downloading);
+        }
+
+        [Test]
+        public void should_keep_seeding_a_pack_that_downloaded_anything_and_search_again()
+        {
+            var trackedDownload = GivenPackWaitingForFileChoice(true);
+            _files[0].Progress = 0.5;
+
+            Subject.Handle(new TrackedDownloadRefreshedEvent(new List<TrackedDownload> { trackedDownload }));
+
+            _downloadClient.Verify(c => c.RemoveItem(It.IsAny<DownloadClientItem>(), It.IsAny<bool>()), Times.Never());
+            _downloadClient.Verify(c => c.SeedWhatWasDownloaded("HASH"), Times.Once());
+            trackedDownload.State.Should().Be(TrackedDownloadState.Ignored);
+
+            Subject.Handle(new TrackedDownloadRefreshedEvent(new List<TrackedDownload>()));
+
+            Mocker.GetMock<IManageCommandQueue>()
+                  .Verify(c => c.Push(It.Is<MissingEpisodeSearchCommand>(m => m.SeriesId == 1), It.IsAny<CommandPriority>(), It.IsAny<CommandTrigger>()), Times.Once());
+        }
+
+        [Test]
+        public void should_leave_a_pack_downloading_other_episodes_as_it_is_when_it_lacks_the_wanted_ones()
+        {
+            Subject.NarrowToWantedEpisodes(_remoteEpisode, null);
+            GivenSelection(false);
+            _downloadClient.Setup(c => c.IsTorrentFileSelectionApplied("HASH")).Returns(true);
+
+            Subject.ApplyFileSelection(_downloadClient.Object, "HASH", _remoteEpisode).Should().BeTrue();
+
+            _downloadClient.Verify(c => c.PauseTorrentForFileChoice(It.IsAny<string>()), Times.Never());
+            _downloadClient.Verify(c => c.SetTorrentFilesWanted(It.IsAny<string>(), It.IsAny<IReadOnlyCollection<int>>(), It.IsAny<bool>()), Times.Never());
+        }
+    }
+}

@@ -1,14 +1,5 @@
-blank_issues_enabled: false
+blank_issues_enabled: true
 contact_links:
-  - name: Support via Discord
-    url: https://discord.gg/M6BvZn5
-    about: Chat with users and devs on support and setup related topics.
-  - name: Support via Reddit
-    url: https://reddit.com/r/Sonarr
-    about: Discuss and search through support topics.
-  - name: Support via Forums
-    url: https://forums.sonarr.tv/
-    about: Discuss and search through support topics.
-  - name: Support via IRC
-    url: https://web.libera.chat/?channels=#sonarr
-    about: Chat with users and devs on support and setup related topics.
+  - name: Sonarr documentation
+    url: https://wiki.servarr.com/sonarr
+    about: General help with Sonarr. The Sonarr team does not support this fork.

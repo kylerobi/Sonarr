@@ -5,6 +5,14 @@ export interface DownloadClientSettingsModel {
   enableCompletedDownloadHandling: boolean;
   autoRedownloadFailed: boolean;
   autoRedownloadFailedFromInteractiveSearch: boolean;
+  partialMultiSeasonPacks: boolean;
+  multiSeasonPackPreference:
+    | 'preferSeasonReleases'
+    | 'onlyWhenNoSeasonRelease'
+    | 'preferFewestPacks'
+    | 'preferMultiSeasonPacks';
+  reuseMultiSeasonPacks: boolean;
+  preferMultiSeasonPacksOverQuality: boolean;
 }
 
 const PATH = '/settings/downloadclient';

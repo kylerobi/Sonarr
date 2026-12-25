@@ -167,6 +167,8 @@ namespace NzbDrone.Core.Download.TrackedDownloads
                         }
                     }
 
+                    RestorePartialPack(trackedDownload.RemoteEpisode, historyItems);
+
                     if (trackedDownload.RemoteEpisode != null)
                     {
                         trackedDownload.RemoteEpisode.Release ??= new ReleaseInfo();
@@ -240,6 +242,43 @@ namespace NzbDrone.Core.Download.TrackedDownloads
             }
         }
 
+        private void RestorePartialPack(RemoteEpisode remoteEpisode, List<EpisodeHistory> historyItems)
+        {
+            // Only part of a multi-season pack may have been grabbed, the rest of it isn't downloaded or imported
+            if (remoteEpisode?.ParsedEpisodeInfo is not { FullSeason: true, IsMultiSeason: true } || remoteEpisode.Episodes.Empty())
+            {
+                return;
+            }
+
+            var grabbedEpisodeIds = historyItems.Where(h => h.EventType == EpisodeHistoryEventType.Grabbed)
+                                                .Select(h => h.EpisodeId)
+                                                .ToHashSet();
+
+            var grabbedEpisodes = remoteEpisode.Episodes.Where(e => grabbedEpisodeIds.Contains(e.Id)).ToList();
+
+            // The torrent's name can list other seasons than the release it was grabbed as ("Complete Series" named
+            // "S01-S03" in the client), so episodes it was grabbed for may not be among the ones its name gives
+            var notInName = grabbedEpisodeIds.Where(id => remoteEpisode.Episodes.All(e => e.Id != id)).ToList();
+
+            if (notInName.Any() && remoteEpisode.Series != null &&
+                historyItems.Any(h => h.EventType == EpisodeHistoryEventType.Grabbed &&
+                                      h.Data.GetValueOrDefault("releaseType") == ReleaseType.MultiSeasonPack.ToString()))
+            {
+                var extra = _parsingService.Map(remoteEpisode.ParsedEpisodeInfo, remoteEpisode.Series.Id, notInName)?.Episodes ?? new List<Episode>();
+
+                remoteEpisode.PackEpisodes = remoteEpisode.Episodes.Concat(extra).ToList();
+                remoteEpisode.Episodes = grabbedEpisodes.Concat(extra).ToList();
+
+                return;
+            }
+
+            if (grabbedEpisodes.Any() && grabbedEpisodes.Count < remoteEpisode.Episodes.Count)
+            {
+                remoteEpisode.PackEpisodes = remoteEpisode.Episodes;
+                remoteEpisode.Episodes = grabbedEpisodes;
+            }
+        }
+
         private void LogItemChange(TrackedDownload trackedDownload, DownloadClientItem existingItem, DownloadClientItem downloadItem)
         {
             if (existingItem == null ||
@@ -261,8 +300,22 @@ namespace NzbDrone.Core.Download.TrackedDownloads
         private void UpdateCachedItem(TrackedDownload trackedDownload)
         {
             var parsedEpisodeInfo = Parser.Parser.ParseTitle(trackedDownload.DownloadItem.Title);
+            var partialPackEpisodeIds = trackedDownload.RemoteEpisode is { IsPartialPack: true }
+                ? trackedDownload.RemoteEpisode.Episodes.Select(e => e.Id).ToHashSet()
+                : null;
 
             trackedDownload.RemoteEpisode = parsedEpisodeInfo == null ? null : _parsingService.Map(parsedEpisodeInfo, 0, 0, null, 0);
+
+            if (partialPackEpisodeIds != null && trackedDownload.RemoteEpisode != null)
+            {
+                var episodes = trackedDownload.RemoteEpisode.Episodes.Where(e => partialPackEpisodeIds.Contains(e.Id)).ToList();
+
+                if (episodes.Any() && episodes.Count < trackedDownload.RemoteEpisode.Episodes.Count)
+                {
+                    trackedDownload.RemoteEpisode.PackEpisodes = trackedDownload.RemoteEpisode.Episodes;
+                    trackedDownload.RemoteEpisode.Episodes = episodes;
+                }
+            }
 
             _aggregationService.Augment(trackedDownload.RemoteEpisode);
 

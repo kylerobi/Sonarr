@@ -18,6 +18,13 @@ namespace NzbDrone.Core.Parser.Model
         public Series Series { get; set; }
         public List<Series> AmbiguousSeries { get; set; } = new List<Series>();
         public List<Episode> Episodes { get; set; }
+
+        /// <summary>
+        /// Every episode in the release, set only when <see cref="Episodes"/> was narrowed to the
+        /// wanted part of a multi-season pack so only those files are downloaded.
+        /// </summary>
+        public List<Episode> PackEpisodes { get; set; }
+        public bool IsPartialPack => PackEpisodes != null;
         public bool EpisodeRequested { get; set; }
         public bool DownloadAllowed { get; set; }
         public TorrentSeedConfiguration SeedConfiguration { get; set; }

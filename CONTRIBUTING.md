@@ -1,5 +1,9 @@
 # How to Contribute
 
+> [!IMPORTANT]
+> This is an independent fork of Sonarr that adds multi-season and partial pack support. The Sonarr team has not reviewed or approved these changes.
+> Open pull requests and issues for it [in this repository](https://github.com/kylerobi/Sonarr), never at Sonarr/Sonarr (GitHub suggests that one by default, so set the base repository to `kylerobi/Sonarr`), and don't ask the Sonarr team for support with it.
+
 We're always looking for people to help make Sonarr even better, there are a number of ways to contribute.
 
 ## Documentation
@@ -18,7 +22,7 @@ Setup guides, [FAQ](https://wiki.servarr.com/sonarr/faq), the more information w
 
 ### Getting started
 
-1. Fork Sonarr
+1. Fork [this repository](https://github.com/kylerobi/Sonarr), not Sonarr/Sonarr
 2. Clone the repository into your development machine. [_info_](https://docs.github.com/en/get-started/quickstart/fork-a-repo)
 3. Install the required Node Packages `yarn install`
 4. Start the Vite dev server to monitor your dev environment for any frontend changes using the `yarn start` command

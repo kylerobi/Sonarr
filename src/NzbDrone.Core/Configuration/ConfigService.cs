@@ -6,6 +6,7 @@ using NLog;
 using NzbDrone.Common.EnsureThat;
 using NzbDrone.Common.Http.Proxy;
 using NzbDrone.Core.Configuration.Events;
+using NzbDrone.Core.Download.PartialPacks;
 using NzbDrone.Core.ImportLists;
 using NzbDrone.Core.Languages;
 using NzbDrone.Core.MediaFiles;
@@ -155,6 +156,34 @@ namespace NzbDrone.Core.Configuration
             get { return GetValueBoolean("AutoRedownloadFailedFromInteractiveSearch", true); }
 
             set { SetValue("AutoRedownloadFailedFromInteractiveSearch", value); }
+        }
+
+        public bool PartialMultiSeasonPacks
+        {
+            get { return GetValueBoolean("PartialMultiSeasonPacks", true); }
+
+            set { SetValue("PartialMultiSeasonPacks", value); }
+        }
+
+        public MultiSeasonPackPreference MultiSeasonPackPreference
+        {
+            get { return GetValueEnum("MultiSeasonPackPreference", MultiSeasonPackPreference.PreferFewestPacks); }
+
+            set { SetValue("MultiSeasonPackPreference", value); }
+        }
+
+        public bool ReuseMultiSeasonPacks
+        {
+            get { return GetValueBoolean("ReuseMultiSeasonPacks", true); }
+
+            set { SetValue("ReuseMultiSeasonPacks", value); }
+        }
+
+        public bool PreferMultiSeasonPacksOverQuality
+        {
+            get { return GetValueBoolean("PreferMultiSeasonPacksOverQuality", false); }
+
+            set { SetValue("PreferMultiSeasonPacksOverQuality", value); }
         }
 
         public bool CreateEmptySeriesFolders

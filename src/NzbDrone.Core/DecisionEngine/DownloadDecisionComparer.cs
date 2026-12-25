@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using NzbDrone.Common.Extensions;
 using NzbDrone.Core.Configuration;
+using NzbDrone.Core.Download.PartialPacks;
 using NzbDrone.Core.Indexers;
 using NzbDrone.Core.Parser.Model;
 using NzbDrone.Core.Profiles.Delay;
@@ -27,18 +28,51 @@ namespace NzbDrone.Core.DecisionEngine
 
         public int Compare(DownloadDecision x, DownloadDecision y)
         {
-            var comparers = new List<CompareDelegate>
+            var packPreference = _configService.PartialMultiSeasonPacks
+                ? _configService.MultiSeasonPackPreference
+                : MultiSeasonPackPreference.PreferSeasonReleases;
+
+            var comparers = new List<CompareDelegate>();
+
+            if (packPreference == MultiSeasonPackPreference.OnlyWhenNoSeasonRelease)
             {
-                CompareQuality,
-                CompareCustomFormatScore,
+                comparers.Add(CompareNotMultiSeason);
+            }
+
+            var packComparer = packPreference switch
+            {
+                MultiSeasonPackPreference.PreferFewestPacks => CompareWantedEpisodesCovered,
+                MultiSeasonPackPreference.PreferMultiSeasonPacks => CompareMultiSeasonFirst,
+                _ => (CompareDelegate)null
+            };
+
+            // Packs can rank above quality, among releases the quality profile allows
+            var packsOverQuality = packComparer != null && _configService.PreferMultiSeasonPacksOverQuality;
+
+            if (packsOverQuality)
+            {
+                comparers.Add(packComparer);
+            }
+
+            comparers.Add(CompareQuality);
+            comparers.Add(CompareCustomFormatScore);
+
+            if (packComparer != null && !packsOverQuality)
+            {
+                comparers.Add(packComparer);
+            }
+
+            comparers.AddRange(new List<CompareDelegate>
+            {
                 CompareProtocol,
+                CompareWholeRelease,
                 CompareEpisodeCount,
                 CompareEpisodeNumber,
                 CompareIndexerPriority,
                 ComparePeersIfTorrent,
                 CompareAgeIfUsenet,
                 CompareSize
-            };
+            });
 
             return comparers.Select(comparer => comparer(x, y)).FirstOrDefault(result => result != 0);
         }
@@ -95,6 +129,56 @@ namespace NzbDrone.Core.DecisionEngine
             });
 
             return result;
+        }
+
+        private int CompareWholeRelease(DownloadDecision x, DownloadDecision y)
+        {
+            // Prefer a release that is wanted as a whole over a pack only part of which is wanted
+            return CompareBy(x.RemoteEpisode, y.RemoteEpisode, remoteEpisode => !remoteEpisode.IsPartialPack);
+        }
+
+        private int CompareNotMultiSeason(DownloadDecision x, DownloadDecision y)
+        {
+            // Multi-season packs only when no single-season release is acceptable
+            return CompareBy(x.RemoteEpisode, y.RemoteEpisode, remoteEpisode => !remoteEpisode.ParsedEpisodeInfo.IsMultiSeason);
+        }
+
+        private int CompareWantedEpisodesCovered(DownloadDecision x, DownloadDecision y)
+        {
+            // Only between multi-season packs and other releases, so ordinary releases keep Sonarr's usual order
+            if (!x.RemoteEpisode.ParsedEpisodeInfo.IsMultiSeason && !y.RemoteEpisode.ParsedEpisodeInfo.IsMultiSeason)
+            {
+                return 0;
+            }
+
+            // A "Complete Series" pack of a show that's still running may stop seasons short, so it isn't counted as covering more
+            if (HasUnknownSeasons(x.RemoteEpisode) || HasUnknownSeasons(y.RemoteEpisode))
+            {
+                return 0;
+            }
+
+            // Episodes of a partial pack are the wanted ones, so more means fewer downloads for the series
+            return CompareBy(x.RemoteEpisode, y.RemoteEpisode, remoteEpisode => remoteEpisode.Episodes.Count);
+        }
+
+        private static bool HasUnknownSeasons(RemoteEpisode remoteEpisode)
+        {
+            return remoteEpisode.ParsedEpisodeInfo.IsCompleteSeries &&
+                   remoteEpisode.ParsedEpisodeInfo.SeasonNumbers.Count < 2 &&
+                   remoteEpisode.Series?.Status != SeriesStatusType.Ended;
+        }
+
+        private int CompareMultiSeasonFirst(DownloadDecision x, DownloadDecision y)
+        {
+            var multiSeason = CompareBy(x.RemoteEpisode, y.RemoteEpisode, remoteEpisode => remoteEpisode.ParsedEpisodeInfo.IsMultiSeason && !HasUnknownSeasons(remoteEpisode));
+
+            if (multiSeason != 0 || !x.RemoteEpisode.ParsedEpisodeInfo.IsMultiSeason || HasUnknownSeasons(x.RemoteEpisode) || HasUnknownSeasons(y.RemoteEpisode))
+            {
+                return multiSeason;
+            }
+
+            // Episodes of a partial pack are the wanted ones, so more means fewer packs for the series
+            return CompareBy(x.RemoteEpisode, y.RemoteEpisode, remoteEpisode => remoteEpisode.Episodes.Count);
         }
 
         private int CompareEpisodeCount(DownloadDecision x, DownloadDecision y)
