@@ -50,6 +50,7 @@ RUN rm -rf /app/sonarr/bin/*
 COPY --from=backend /out/ /app/sonarr/bin/
 COPY --from=ui /src/_output/UI/ /app/sonarr/bin/UI/
 COPY docker/fork/root/ /
-RUN chmod 755 /app/sonarr/bin/Sonarr /custom-cont-init.d /custom-cont-init.d/20-backup-before-upgrade.sh \
+# NuGet unpacks ffprobe executable by its owner only, and Sonarr runs as another user
+RUN chmod 755 /app/sonarr/bin/Sonarr /app/sonarr/bin/ffprobe /custom-cont-init.d /custom-cont-init.d/20-backup-before-upgrade.sh \
  && echo "${SONARR_VERSION}" > /app/sonarr/fork_version
 LABEL org.opencontainers.image.source="https://github.com/kylerobi/sonarr-multi-season-support"
