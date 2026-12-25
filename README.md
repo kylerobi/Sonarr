@@ -19,6 +19,16 @@ Sonarr is a PVR for Usenet and BitTorrent users. It can monitor multiple RSS fee
 - [API Documentation](https://sonarr.tv/docs/api)
 - [Donate](https://sonarr.tv/donate)
 
+### Docker
+
+Build an image of this fork, based on [linuxserver/sonarr](https://docs.linuxserver.io/images/docker-sonarr/), from the repository root:
+
+```sh
+docker build -f docker/fork/Dockerfile -t sonarr-multi-season .
+```
+
+It takes the same settings and `/config` folder as linuxserver/sonarr. Back up `/config` first, because an upgraded database can't be opened by an older or official Sonarr version.
+
 ## Support
 
 Note: GitHub Issues are for Bugs and Feature Requests Only
