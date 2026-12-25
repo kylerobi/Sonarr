@@ -14,6 +14,7 @@ export interface DownloadClientSettingsModel {
   reuseMultiSeasonPacks: boolean;
   preferMultiSeasonPacksOverQuality: boolean;
   preferSeasonPacksOverQuality: boolean;
+  searchSeasonForSingleEpisode: boolean;
 }
 
 const PATH = '/settings/downloadclient';

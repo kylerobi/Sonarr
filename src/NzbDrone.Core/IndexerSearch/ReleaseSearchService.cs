@@ -7,14 +7,18 @@ using NLog;
 using NzbDrone.Common.Extensions;
 using NzbDrone.Common.Instrumentation.Extensions;
 using NzbDrone.Core.Configuration;
+using NzbDrone.Core.CustomFormats;
 using NzbDrone.Core.DataAugmentation.Scene;
 using NzbDrone.Core.DecisionEngine;
+using NzbDrone.Core.DecisionEngine.Specifications;
 using NzbDrone.Core.Download.PartialPacks;
 using NzbDrone.Core.Exceptions;
 using NzbDrone.Core.Indexers;
 using NzbDrone.Core.IndexerSearch.Definitions;
+using NzbDrone.Core.MediaFiles;
 using NzbDrone.Core.Parser;
 using NzbDrone.Core.Parser.Model;
+using NzbDrone.Core.Profiles.Qualities;
 using NzbDrone.Core.Tv;
 
 namespace NzbDrone.Core.IndexerSearch
@@ -36,6 +40,10 @@ namespace NzbDrone.Core.IndexerSearch
         private readonly IMakeDownloadDecision _makeDownloadDecision;
         private readonly IPartialPackService _partialPackService;
         private readonly IConfigService _configService;
+        private readonly IMediaFileService _mediaFileService;
+        private readonly IQualityProfileService _qualityProfileService;
+        private readonly IUpgradableSpecification _upgradableSpecification;
+        private readonly ICustomFormatCalculationService _formatService;
         private readonly Logger _logger;
 
         public ReleaseSearchService(IIndexerFactory indexerFactory,
@@ -45,6 +53,10 @@ namespace NzbDrone.Core.IndexerSearch
                                 IMakeDownloadDecision makeDownloadDecision,
                                 IPartialPackService partialPackService,
                                 IConfigService configService,
+                                IMediaFileService mediaFileService,
+                                IQualityProfileService qualityProfileService,
+                                IUpgradableSpecification upgradableSpecification,
+                                ICustomFormatCalculationService formatService,
                                 Logger logger)
         {
             _indexerFactory = indexerFactory;
@@ -54,6 +66,10 @@ namespace NzbDrone.Core.IndexerSearch
             _makeDownloadDecision = makeDownloadDecision;
             _partialPackService = partialPackService;
             _configService = configService;
+            _mediaFileService = mediaFileService;
+            _qualityProfileService = qualityProfileService;
+            _upgradableSpecification = upgradableSpecification;
+            _formatService = formatService;
             _logger = logger;
         }
 
@@ -72,6 +88,20 @@ namespace NzbDrone.Core.IndexerSearch
             {
                 _logger.Debug("Episode is downloaded from a pack already in the download client, not searching");
                 return new List<DownloadDecision>();
+            }
+
+            if (!interactiveSearch && _configService.SearchSeasonForSingleEpisode && series.SeriesType != SeriesTypes.Daily && episode.SeasonNumber > 0 && episode.Monitored)
+            {
+                var wanted = GetOtherWantedEpisodes(series, episode);
+
+                if (wanted.Any())
+                {
+                    _logger.Debug("{0} other episodes of season {1} are wanted too, searching the season instead of one episode", wanted.Count, episode.SeasonNumber);
+
+                    wanted.Insert(0, episode);
+
+                    return await SeasonSearch(series.Id, episode.SeasonNumber, wanted, true, userInvokedSearch, false);
+                }
             }
 
             if (series.SeriesType == SeriesTypes.Daily)
@@ -105,6 +135,44 @@ namespace NzbDrone.Core.IndexerSearch
             }
 
             return await SearchSingle(series, episode, false, userInvokedSearch, interactiveSearch);
+        }
+
+        // Monitored, aired episodes of the same season that are missing or haven't met the cutoff
+        private List<Episode> GetOtherWantedEpisodes(Series series, Episode episode)
+        {
+            var others = _episodeService.GetEpisodesBySeason(series.Id, episode.SeasonNumber)
+                                        .Where(e => e.Id != episode.Id && e.Monitored && e.AirDateUtc.HasValue && e.AirDateUtc.Value <= DateTime.UtcNow)
+                                        .ToList();
+
+            if (!others.Any())
+            {
+                return others;
+            }
+
+            var withFiles = others.Where(e => e.HasFile).ToList();
+
+            if (!withFiles.Any())
+            {
+                return others;
+            }
+
+            var profile = _qualityProfileService.Get(series.QualityProfileId);
+            var files = _mediaFileService.GetFilesBySeason(series.Id, episode.SeasonNumber).ToDictionary(f => f.Id);
+
+            return others.Where(e =>
+            {
+                if (!e.HasFile)
+                {
+                    return true;
+                }
+
+                if (!files.TryGetValue(e.EpisodeFileId, out var file))
+                {
+                    return false;
+                }
+
+                return _upgradableSpecification.CutoffNotMet(profile, file.Quality, _formatService.ParseCustomFormat(file, series));
+            }).ToList();
         }
 
         public async Task<List<DownloadDecision>> SeasonSearch(int seriesId, int seasonNumber, bool missingOnly, bool monitoredOnly, bool userInvokedSearch, bool interactiveSearch)

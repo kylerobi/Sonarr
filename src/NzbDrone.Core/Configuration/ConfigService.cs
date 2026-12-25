@@ -186,6 +186,12 @@ namespace NzbDrone.Core.Configuration
             set { SetValue("PreferMultiSeasonPacksOverQuality", value); }
         }
 
+        public bool SearchSeasonForSingleEpisode
+        {
+            get { return GetValueBoolean("SearchSeasonForSingleEpisode", true); }
+            set { SetValue("SearchSeasonForSingleEpisode", value); }
+        }
+
         public bool PreferSeasonPacksOverQuality
         {
             get { return GetValueBoolean("PreferSeasonPacksOverQuality", false); }

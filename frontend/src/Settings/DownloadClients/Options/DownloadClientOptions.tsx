@@ -267,6 +267,21 @@ function DownloadClientOptions({
                 {...settings.preferSeasonPacksOverQuality}
               />
             </FormRow>
+
+            <FormRow>
+              <FormLabel>{translate('SearchSeasonForSingleEpisode')}</FormLabel>
+
+              <FormInputHelpText
+                text={translate('SearchSeasonForSingleEpisodeHelpText')}
+              />
+
+              <FormInput
+                type={inputTypes.CHECK}
+                name="searchSeasonForSingleEpisode"
+                onChange={handleInputChange}
+                {...settings.searchSeasonForSingleEpisode}
+              />
+            </FormRow>
           </Form>
         </FieldSet>
       ) : null}
