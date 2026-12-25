@@ -12,6 +12,7 @@ export interface DownloadClientSettingsModel {
     | 'preferFewestPacks'
     | 'preferMultiSeasonPacks';
   reuseMultiSeasonPacks: boolean;
+  stopStartedDuplicateFiles: boolean;
   preferMultiSeasonPacksOverQuality: boolean;
   preferSeasonPacksOverQuality: boolean;
   searchSeasonForSingleEpisode: boolean;

@@ -14,6 +14,8 @@ using NzbDrone.Core.History;
 using NzbDrone.Core.Indexers;
 using NzbDrone.Core.IndexerSearch;
 using NzbDrone.Core.IndexerSearch.Definitions;
+using NzbDrone.Core.MediaFiles;
+using NzbDrone.Core.MediaFiles.Events;
 using NzbDrone.Core.Messaging.Commands;
 using NzbDrone.Core.Messaging.Events;
 using NzbDrone.Core.Parser;
@@ -47,12 +49,12 @@ namespace NzbDrone.Core.Download.PartialPacks
         bool KeepFailedPack(TrackedDownload trackedDownload);
     }
 
-    public class PartialPackService : IPartialPackService, IHandle<TrackedDownloadRefreshedEvent>
+    public class PartialPackService : IPartialPackService, IHandle<TrackedDownloadRefreshedEvent>, IHandle<EpisodeImportedEvent>
     {
         private readonly IConfigService _configService;
         private readonly IPackFileSelector _packFileSelector;
         private readonly IProvideDownloadClient _downloadClientProvider;
-        private readonly UpgradableSpecification _upgradableSpecification;
+        private readonly IUpgradableSpecification _upgradableSpecification;
         private readonly ICustomFormatCalculationService _formatService;
         private readonly ITrackedDownloadService _trackedDownloadService;
         private readonly IHistoryService _historyService;
@@ -77,7 +79,7 @@ namespace NzbDrone.Core.Download.PartialPacks
         public PartialPackService(IConfigService configService,
                                   IPackFileSelector packFileSelector,
                                   IProvideDownloadClient downloadClientProvider,
-                                  UpgradableSpecification upgradableSpecification,
+                                  IUpgradableSpecification upgradableSpecification,
                                   ICustomFormatCalculationService formatService,
                                   ITrackedDownloadService trackedDownloadService,
                                   IHistoryService historyService,
@@ -108,7 +110,7 @@ namespace NzbDrone.Core.Download.PartialPacks
             if (!_configService.PartialMultiSeasonPacks ||
                 remoteEpisode.IsPartialPack ||
                 remoteEpisode.Release?.DownloadProtocol != DownloadProtocol.Torrent ||
-                remoteEpisode.ParsedEpisodeInfo is not { FullSeason: true, IsMultiSeason: true } ||
+                remoteEpisode.ParsedEpisodeInfo is not { FullSeason: true } ||
                 remoteEpisode.Series == null ||
                 remoteEpisode.Episodes.Empty())
             {
@@ -656,11 +658,11 @@ namespace NzbDrone.Core.Download.PartialPacks
 
             var file = episode.EpisodeFile?.Value;
 
-            if (file == null)
-            {
-                return true;
-            }
+            return file == null || IsUpgradeOver(file, remoteEpisode);
+        }
 
+        private bool IsUpgradeOver(EpisodeFile file, RemoteEpisode remoteEpisode)
+        {
             var qualityProfile = remoteEpisode.Series.QualityProfile.Value;
             var fileCustomFormats = _formatService.ParseCustomFormat(file);
 
@@ -674,6 +676,114 @@ namespace NzbDrone.Core.Download.PartialPacks
                        fileCustomFormats,
                        remoteEpisode.ParsedEpisodeInfo.Quality,
                        remoteEpisode.CustomFormats) == UpgradeableRejectReason.None;
+        }
+
+        // When an episode is imported, other downloads still fetching it stop fetching it, unless they'd be an upgrade
+        // over what was imported. The rest of those torrents keeps downloading, and what they already have keeps seeding.
+        public void Handle(EpisodeImportedEvent message)
+        {
+            if (!_configService.PartialMultiSeasonPacks ||
+                message.ImportedEpisode == null ||
+                message.EpisodeInfo?.Episodes == null ||
+                message.DownloadId.IsNullOrWhiteSpace())
+            {
+                return;
+            }
+
+            var importedIds = message.EpisodeInfo.Episodes.Select(e => e.Id).ToHashSet();
+
+            foreach (var trackedDownload in _trackedDownloadService.GetTrackedDownloads())
+            {
+                if (trackedDownload.State != TrackedDownloadState.Downloading ||
+                    trackedDownload.RemoteEpisode?.Series == null ||
+                    trackedDownload.RemoteEpisode.Release?.DownloadProtocol != DownloadProtocol.Torrent ||
+                    string.Equals(trackedDownload.DownloadItem.DownloadId, message.DownloadId, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                try
+                {
+                    SkipImportedEpisodes(trackedDownload, importedIds, message.ImportedEpisode);
+                }
+                catch (Exception ex)
+                {
+                    _logger.Warn(ex, "Couldn't skip already imported episodes in {0}", trackedDownload.DownloadItem.Title);
+                }
+            }
+        }
+
+        private void SkipImportedEpisodes(TrackedDownload trackedDownload, HashSet<int> importedIds, EpisodeFile imported)
+        {
+            var remoteEpisode = trackedDownload.RemoteEpisode;
+            var covered = remoteEpisode.Episodes.Where(e => importedIds.Contains(e.Id)).ToList();
+
+            if (covered.Empty() || covered.Any(e => IsUpgradeOver(imported, remoteEpisode)))
+            {
+                return;
+            }
+
+            var downloadClient = _downloadClientProvider.Get(trackedDownload.DownloadClient);
+
+            if (downloadClient is not ISelectTorrentFiles fileSelector)
+            {
+                return;
+            }
+
+            var downloadId = trackedDownload.DownloadItem.DownloadId;
+            var files = fileSelector.GetTorrentFileSelection(downloadId);
+
+            if (files.Empty())
+            {
+                return;
+            }
+
+            var remaining = remoteEpisode.Episodes.Where(e => !importedIds.Contains(e.Id)).ToList();
+
+            if (remaining.Empty())
+            {
+                _logger.Info("{0} only has episodes that are already imported and not upgraded by it, stopped it, the torrent stays and seeds what it downloaded", trackedDownload.DownloadItem.Title);
+
+                // The torrent stays in the client. Files that already started finish when the setting is off.
+                if (_configService.StopStartedDuplicateFiles)
+                {
+                    var unfinished = files.Where(f => f.Wanted && f.Progress < 1).Select(f => f.Index).ToList();
+
+                    fileSelector.SetTorrentFilesWanted(downloadId, unfinished, false);
+                }
+                else
+                {
+                    fileSelector.SeedWhatWasDownloaded(downloadId);
+                }
+
+                RememberFinishedElsewhere(trackedDownload);
+
+                return;
+            }
+
+            var selection = _packFileSelector.Select(remoteEpisode.Series, remaining.Select(e => e.Id).ToList(), files);
+
+            if (!selection.Matched)
+            {
+                return;
+            }
+
+            var skip = files.Where(f => f.Wanted && f.Progress < 1 && (f.Progress <= 0 || _configService.StopStartedDuplicateFiles) && !selection.WantedFiles.Contains(f.Index)).Select(f => f.Index).ToList();
+
+            if (skip.Any())
+            {
+                fileSelector.SetTorrentFilesWanted(downloadId, skip, false);
+                _logger.Info("{0}: {1} files are already imported and not upgraded by it, stopped them and kept downloading the rest", trackedDownload.DownloadItem.Title, skip.Count);
+            }
+
+            remoteEpisode.PackEpisodes ??= remoteEpisode.Episodes;
+            remoteEpisode.Episodes = remaining;
+        }
+
+        private void RememberFinishedElsewhere(TrackedDownload trackedDownload)
+        {
+            // Nothing more to import from it: the queue shouldn't wait for it
+            trackedDownload.State = TrackedDownloadState.Ignored;
         }
     }
 }

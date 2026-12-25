@@ -2178,6 +2178,8 @@
   "Retention": "Retention",
   "RetentionHelpText": "Usenet only: Set to zero to set for unlimited retention",
   "RetryingDownloadOn": "Retrying download on {date} at {time}",
+  "StopStartedDuplicateFiles": "Stop Duplicate Files That Already Started",
+  "StopStartedDuplicateFilesHelpText": "When an episode is imported, other downloads of it that aren't an upgrade are stopped even if they already started. The torrent stays in the download client and keeps seeding what it has. Turn off to let files that already started finish",
   "ReuseMultiSeasonPacks": "Use Multi-Season Packs Already Downloading First",
   "ReuseMultiSeasonPacksHelpText": "Before searching, turn on the wanted episodes' files in a multi-season pack that's already in the download client. Turn off to search for releases first",
   "RootFolder": "Root Folder",

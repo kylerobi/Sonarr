@@ -6,6 +6,8 @@ using Moq;
 using NUnit.Framework;
 using NzbDrone.Core.Configuration;
 using NzbDrone.Core.Datastore;
+using NzbDrone.Core.DecisionEngine;
+using NzbDrone.Core.DecisionEngine.Specifications;
 using NzbDrone.Core.Download;
 using NzbDrone.Core.Download.PartialPacks;
 using NzbDrone.Core.Download.TrackedDownloads;
@@ -13,10 +15,13 @@ using NzbDrone.Core.History;
 using NzbDrone.Core.Indexers;
 using NzbDrone.Core.IndexerSearch;
 using NzbDrone.Core.IndexerSearch.Definitions;
+using NzbDrone.Core.MediaFiles;
+using NzbDrone.Core.MediaFiles.Events;
 using NzbDrone.Core.Messaging.Commands;
 using NzbDrone.Core.Messaging.Events;
 using NzbDrone.Core.Parser.Model;
 using NzbDrone.Core.Profiles.Qualities;
+using NzbDrone.Core.Qualities;
 using NzbDrone.Core.Test.Framework;
 using NzbDrone.Core.Tv;
 using NzbDrone.Test.Common;
@@ -65,6 +70,7 @@ namespace NzbDrone.Core.Test.Download.PartialPacks
             _downloadClient.Setup(c => c.GetTorrentFileSelection("HASH")).Returns(() => _files);
 
             Mocker.GetMock<IConfigService>().SetupGet(c => c.PartialMultiSeasonPacks).Returns(true);
+            Mocker.GetMock<IConfigService>().SetupGet(c => c.StopStartedDuplicateFiles).Returns(true);
 
             Mocker.GetMock<IPackMissingEpisodesRepository>().Setup(r => r.All()).Returns(new List<PackMissingEpisodes>());
             Mocker.GetMock<IPackMissingEpisodesRepository>().Setup(r => r.Insert(It.IsAny<PackMissingEpisodes>())).Returns<PackMissingEpisodes>(m => m);
@@ -124,13 +130,13 @@ namespace NzbDrone.Core.Test.Download.PartialPacks
         }
 
         [Test]
-        public void should_not_narrow_a_single_season_pack()
+        public void should_narrow_a_single_season_pack()
         {
             _remoteEpisode.ParsedEpisodeInfo.SeasonNumbers = [2];
 
             Subject.NarrowToWantedEpisodes(_remoteEpisode, null);
 
-            _remoteEpisode.IsPartialPack.Should().BeFalse();
+            _remoteEpisode.IsPartialPack.Should().BeTrue();
         }
 
         [Test]
@@ -485,6 +491,94 @@ namespace NzbDrone.Core.Test.Download.PartialPacks
 
             _downloadClient.Verify(c => c.PauseTorrentForFileChoice(It.IsAny<string>()), Times.Never());
             _downloadClient.Verify(c => c.SetTorrentFilesWanted(It.IsAny<string>(), It.IsAny<IReadOnlyCollection<int>>(), It.IsAny<bool>()), Times.Never());
+        }
+
+        private TrackedDownload GivenDuplicateDownload(bool upgrade)
+        {
+            _remoteEpisode.ParsedEpisodeInfo.Quality = new QualityModel(Quality.HDTV720p);
+
+            _remoteEpisode.Episodes = _remoteEpisode.Episodes.Where(e => e.Id is >= 2 and <= 4).ToList();
+            _remoteEpisode.PackEpisodes = _remoteEpisode.Episodes;
+            _files.ForEach(f => f.Wanted = f.Index is >= 1 and <= 3);
+
+            GivenSelection(true, 2, 3);
+            Mocker.GetMock<IProvideDownloadClient>().Setup(c => c.Get(5)).Returns(_downloadClient.Object);
+
+            var trackedDownload = new TrackedDownload
+            {
+                DownloadClient = 5,
+                State = TrackedDownloadState.Downloading,
+                DownloadItem = new DownloadClientItem { DownloadId = "HASH", Title = _remoteEpisode.Release.Title, Status = DownloadItemStatus.Downloading },
+                RemoteEpisode = _remoteEpisode
+            };
+
+            Mocker.GetMock<IUpgradableSpecification>()
+                  .Setup(u => u.CutoffNotMet(It.IsAny<QualityProfile>(), It.IsAny<QualityModel>(), It.IsAny<List<NzbDrone.Core.CustomFormats.CustomFormat>>(), It.IsAny<QualityModel>()))
+                  .Returns(upgrade);
+
+            Mocker.GetMock<IUpgradableSpecification>()
+                  .Setup(u => u.IsUpgradable(It.IsAny<QualityProfile>(), It.IsAny<QualityModel>(), It.IsAny<List<NzbDrone.Core.CustomFormats.CustomFormat>>(), It.IsAny<QualityModel>(), It.IsAny<List<NzbDrone.Core.CustomFormats.CustomFormat>>()))
+                  .Returns(upgrade ? UpgradeableRejectReason.None : UpgradeableRejectReason.QualityCutoff);
+
+            Mocker.GetMock<ITrackedDownloadService>().Setup(t => t.GetTrackedDownloads()).Returns(new List<TrackedDownload> { trackedDownload });
+
+            return trackedDownload;
+        }
+
+        private EpisodeImportedEvent GivenImportedEpisode(int episodeId)
+        {
+            var local = new LocalEpisode { Episodes = new List<Episode> { new Episode { Id = episodeId } } };
+            var file = new EpisodeFile { Quality = new QualityModel(Quality.Bluray1080p) };
+
+            return new EpisodeImportedEvent(local, file, new List<DeletedEpisodeFile>(), true, new DownloadClientItem { DownloadId = "OTHER" });
+        }
+
+        [Test]
+        public void should_stop_a_file_downloading_for_an_episode_imported_by_another_download()
+        {
+            var trackedDownload = GivenDuplicateDownload(false);
+
+            Subject.Handle(GivenImportedEpisode(2));
+
+            // The selection of the remaining episodes decides which files stay on, file 1 (episode 2) is turned off
+            _downloadClient.Verify(c => c.SetTorrentFilesWanted("HASH", It.Is<IReadOnlyCollection<int>>(i => i.Count == 1 && i.Contains(1)), false), Times.Once());
+            trackedDownload.RemoteEpisode.Episodes.Select(e => e.Id).Should().BeEquivalentTo(new[] { 3, 4 });
+        }
+
+        [Test]
+        public void should_keep_downloading_an_episode_that_would_upgrade_the_imported_file()
+        {
+            GivenDuplicateDownload(true);
+
+            Subject.Handle(GivenImportedEpisode(2));
+
+            _downloadClient.Verify(c => c.SetTorrentFilesWanted(It.IsAny<string>(), It.IsAny<IReadOnlyCollection<int>>(), false), Times.Never());
+        }
+
+        [Test]
+        public void should_stop_the_files_when_every_episode_was_imported_elsewhere()
+        {
+            var trackedDownload = GivenDuplicateDownload(false);
+            _remoteEpisode.Episodes = _remoteEpisode.Episodes.Where(e => e.Id == 2).ToList();
+
+            Subject.Handle(GivenImportedEpisode(2));
+
+            _downloadClient.Verify(c => c.SetTorrentFilesWanted("HASH", It.Is<IReadOnlyCollection<int>>(i => i.Contains(1)), false), Times.Once());
+            trackedDownload.State.Should().Be(TrackedDownloadState.Ignored);
+        }
+
+        [Test]
+        public void should_let_started_files_finish_when_stopping_them_is_turned_off()
+        {
+            Mocker.GetMock<IConfigService>().SetupGet(c => c.StopStartedDuplicateFiles).Returns(false);
+            var trackedDownload = GivenDuplicateDownload(false);
+            _remoteEpisode.Episodes = _remoteEpisode.Episodes.Where(e => e.Id == 2).ToList();
+            _files[1].Progress = 0.4;
+
+            Subject.Handle(GivenImportedEpisode(2));
+
+            _downloadClient.Verify(c => c.SeedWhatWasDownloaded("HASH"), Times.Once());
+            trackedDownload.State.Should().Be(TrackedDownloadState.Ignored);
         }
     }
 }

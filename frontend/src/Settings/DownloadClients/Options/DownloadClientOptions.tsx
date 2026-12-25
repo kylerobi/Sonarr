@@ -253,6 +253,23 @@ function DownloadClientOptions({
               </FormRow>
             ) : null}
 
+            {settings.partialMultiSeasonPacks.value ? (
+              <FormRow>
+                <FormLabel>{translate('StopStartedDuplicateFiles')}</FormLabel>
+
+                <FormInputHelpText
+                  text={translate('StopStartedDuplicateFilesHelpText')}
+                />
+
+                <FormInput
+                  type={inputTypes.CHECK}
+                  name="stopStartedDuplicateFiles"
+                  onChange={handleInputChange}
+                  {...settings.stopStartedDuplicateFiles}
+                />
+              </FormRow>
+            ) : null}
+
             <FormRow>
               <FormLabel>{translate('PreferSeasonPacksOverQuality')}</FormLabel>
 

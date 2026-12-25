@@ -11,6 +11,67 @@
 
 Sonarr is a PVR for Usenet and BitTorrent users. It can monitor multiple RSS feeds for new episodes of your favorite shows and will grab, sort and rename them. It can also be configured to automatically upgrade the quality of files already downloaded when a better quality format becomes available.
 
+## Why use this fork?
+
+Many older and finished shows are only shared as big torrents: "Seasons 1-8", "Complete Series". Official Sonarr doesn't grab those automatically. You have to find one yourself, and it downloads all of it, even if you only need three episodes.
+
+This fork grabs those packs for you and downloads only the episodes you're missing or want to upgrade.
+
+**It's a good fit if you:**
+
+- are filling in older shows whose single seasons are hard to find or have no seeders
+- have gaps across several seasons and would rather use one torrent than dozens
+- want to save disk space and bandwidth by not downloading episodes you already have
+- use private trackers and want fewer grabs, with packs left to seed
+
+**Stay with official Sonarr if you:**
+
+- don't use qBittorrent, the only client this fork can choose files in
+- only download from Usenet
+- want support from the Sonarr team
+
+Everything else works as it does in Sonarr's `develop` branch (v5), which this fork follows.
+
+### What's different
+
+| | Official Sonarr | This fork |
+| --- | --- | --- |
+| Multi-season torrents | Only when you pick one in interactive search | Grabbed automatically |
+| What's downloaded from a pack | Every file | Only the episodes you want |
+| "Complete Series" titles without season numbers | Not recognized as a pack | Recognized as the whole series |
+| Automatic search for one episode | Looks for that episode | Looks for the whole season if you need more of it |
+
+### How it handles packs
+
+- **Finds the right files.** It matches episodes by season folder, episode number, absolute number or episode title.
+- **Skips the extras.** OVAs, creditless openings and endings, and trailers are left out, unless a file's name gives the season and number of an episode you want.
+- **Uses what you already have.** If you want more episodes later, it turns on their files in a pack that's already in qBittorrent before searching for a new release.
+- **Fills the gaps.** Episodes a pack turns out not to have are searched for separately.
+- **Asks instead of guessing.** If it can't tell which files you want, it pauses the torrent and shows a warning in the queue, rather than downloading everything.
+- **Looks after your ratio.** If a pack turns out to have none of the episodes you want but has already downloaded something, it's left to seed instead of being removed.
+
+### Settings
+
+You'll find these in **Settings > Download Clients**, under **Multi-Season Packs**. The defaults work without changing anything.
+
+| Setting | What it does | Default |
+| --- | --- | --- |
+| Download Wanted Parts of Multi-Season Packs | Turns automatic grabbing and partial downloads on or off | On |
+| Multi-Season Pack Preference | How strongly to favor packs over single-season releases | Prefer Fewest Multi-Season Packs |
+| Prefer Multi-Season Packs Over Quality | Picks a pack even when another release has better quality | Off |
+| Use Multi-Season Packs Already Downloading First | Checks the packs you already have before searching | On |
+| Prefer Season Packs Over Quality | Picks a season pack even when single episodes have better quality | Off |
+| Search Whole Season For One Episode | Searches the season when you need more than one of its episodes | On |
+
+Your quality profile still decides which releases are allowed.
+
+There's also a **Multi-Season Pack** filter in interactive search. In **Settings > Media Management**, season packs may replace a season if they improve any of its episodes, where official Sonarr requires all of them by default.
+
+### Before you switch
+
+- **Back up first.** Official Sonarr can't open the database once this fork has upgraded it, so going back means restoring your backup.
+- **Pack searches have limits.** Searching specifically for multi-season packs works for Standard series on Torznab indexers, not for Anime or Daily series.
+
 ## Getting Started
 
 - [Download/Installation](https://sonarr.tv/#downloads-v3)

@@ -14,6 +14,7 @@ namespace Sonarr.Api.V3.Config
         public bool PartialMultiSeasonPacks { get; set; }
         public MultiSeasonPackPreference MultiSeasonPackPreference { get; set; }
         public bool ReuseMultiSeasonPacks { get; set; }
+        public bool StopStartedDuplicateFiles { get; set; }
         public bool PreferMultiSeasonPacksOverQuality { get; set; }
         public bool PreferSeasonPacksOverQuality { get; set; }
         public bool SearchSeasonForSingleEpisode { get; set; }
@@ -33,6 +34,7 @@ namespace Sonarr.Api.V3.Config
                 PartialMultiSeasonPacks = model.PartialMultiSeasonPacks,
                 MultiSeasonPackPreference = model.MultiSeasonPackPreference,
                 ReuseMultiSeasonPacks = model.ReuseMultiSeasonPacks,
+                StopStartedDuplicateFiles = model.StopStartedDuplicateFiles,
                 PreferMultiSeasonPacksOverQuality = model.PreferMultiSeasonPacksOverQuality,
                 PreferSeasonPacksOverQuality = model.PreferSeasonPacksOverQuality,
                 SearchSeasonForSingleEpisode = model.SearchSeasonForSingleEpisode
