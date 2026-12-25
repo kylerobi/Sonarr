@@ -56,6 +56,12 @@ namespace NzbDrone.Core.DecisionEngine.Specifications.Search
                 return DownloadSpecDecision.Reject(DownloadRejectionReason.WrongSeason, "Wrong season");
             }
 
+            // Multi-season packs are wanted when the search asked for them, only the wanted episodes are downloaded from them
+            if (remoteEpisode.ParsedEpisodeInfo.IsMultiSeason && singleEpisodeSpec.SearchForMultiSeasonPacks)
+            {
+                return DownloadSpecDecision.Accept();
+            }
+
             if (!remoteEpisode.ParsedEpisodeInfo.EpisodeNumbers.Any())
             {
                 _logger.Debug("Full season result during single episode search, skipping.");

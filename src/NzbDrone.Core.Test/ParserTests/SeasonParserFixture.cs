@@ -141,6 +141,16 @@ namespace NzbDrone.Core.Test.ParserTests
         [TestCase("[Group] Series Title S01-04 (BD 1080p) [Dual Audio]", "Series Title", new[] { 1, 2, 3, 4 })]
         [TestCase("[Group] Series Title S01-S04 (BD 1080p)", "Series Title", new[] { 1, 2, 3, 4 })]
         [TestCase("Series Title S01-S03 4K 2160p WEB-DL x265-GRP", "Series Title", new[] { 1, 2, 3 })]
+        [TestCase("Series Title Season 1-4 S01-04 1080p WEB-DL", "Series Title", new[] { 1, 2, 3, 4 })]
+        [TestCase("Series Title Season 1 4 S01 04 1080p WEB-DL", "Series Title", new[] { 1, 2, 3, 4 })]
+        [TestCase("Series.Title.Season.1-4.S01-04.1080p.WEB-DL", "Series Title", new[] { 1, 2, 3, 4 })]
+        [TestCase("Series Title S01 2 3 4 1080p WEB-DL", "Series Title", new[] { 1, 2, 3, 4 })]
+        [TestCase("Series Title Season 1 2 3 4 1080p WEB-DL", "Series Title", new[] { 1, 2, 3, 4 })]
+        [TestCase("Series Title! 2013 Season 1 2 3 4 1080p WEB-DL", "Series Title! 2013", new[] { 1, 2, 3, 4 })]
+        [TestCase("Series Title! Season 1 4 S01 04 720p", "Series Title!", new[] { 1, 2, 3, 4 })]
+        [TestCase("Series Title! S01 - 4 720p", "Series Title!", new[] { 1, 2, 3, 4 })]
+        [TestCase("Series Title S01 - 4 1080p WEB-DL", "Series Title", new[] { 1, 2, 3, 4 })]
+        [TestCase("Series.Title.S01-4.1080p.WEB-DL", "Series Title", new[] { 1, 2, 3, 4 })]
         public void should_parse_multi_season_release(string postTitle, string title, int[] expectedSeasons)
         {
             var result = Parser.Parser.ParseTitle(postTitle);
@@ -174,6 +184,8 @@ namespace NzbDrone.Core.Test.ParserTests
         [TestCase("Series.Title.Complete.Series.1080p.BluRay.x265-GRP", "Series Title")]
         [TestCase("Series Title (2005) Complete Collection 720p WEB-DL", "Series Title (2005)")]
         [TestCase("Series.Title.All.Seasons.1080p.WEB-DL.x264-GRP", "Series Title")]
+        [TestCase("Series Title Complete All Seasons OVAs and Movies [BD]", "Series Title")]
+        [TestCase("Series T Complete All Seasons OVAs and Movies [BD]", "Series T")]
         [TestCase("Series Title - The Complete Series [BD 1080p]", "Series Title")]
         [TestCase("Series.Title.Boxset.480p.DVDRip", "Series Title")]
         [TestCase("Series.Title.Integrale.FRENCH.1080p", "Series Title")]

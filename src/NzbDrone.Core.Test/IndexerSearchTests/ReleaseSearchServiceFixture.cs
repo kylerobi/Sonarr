@@ -8,11 +8,17 @@ using FluentAssertions;
 using Moq;
 using NUnit.Framework;
 using NzbDrone.Common.Extensions;
+using NzbDrone.Core.Configuration;
+using NzbDrone.Core.CustomFormats;
 using NzbDrone.Core.DataAugmentation.Scene;
 using NzbDrone.Core.DecisionEngine;
+using NzbDrone.Core.DecisionEngine.Specifications;
 using NzbDrone.Core.Indexers;
 using NzbDrone.Core.IndexerSearch;
 using NzbDrone.Core.IndexerSearch.Definitions;
+using NzbDrone.Core.MediaFiles;
+using NzbDrone.Core.Profiles.Qualities;
+using NzbDrone.Core.Qualities;
 using NzbDrone.Core.Test.Framework;
 using NzbDrone.Core.Tv;
 
@@ -819,6 +825,183 @@ namespace NzbDrone.Core.Test.IndexerSearchTests
             allCriteria.Last().Should().BeOfType<SingleEpisodeSearchCriteria>();
             allCriteria.Last().As<SingleEpisodeSearchCriteria>().SeasonNumber.Should().Be(2);
             allCriteria.Last().As<SingleEpisodeSearchCriteria>().EpisodeNumber.Should().Be(3);
+        }
+
+        private void GivenSeasonSearchForSingleEpisode()
+        {
+            Mocker.GetMock<IConfigService>()
+                  .SetupGet(s => s.SearchSeasonForSingleEpisode)
+                  .Returns(true);
+
+            WithEpisode(7, 1, null, null);
+            WithEpisode(7, 2, null, null);
+            WithEpisode(7, 3, null, null);
+
+            for (var i = 0; i < _xemEpisodes.Count; i++)
+            {
+                _xemEpisodes[i].Id = i + 1;
+                _xemEpisodes[i].EpisodeFileId = 0;
+            }
+        }
+
+        [Test]
+        public async Task should_search_the_season_when_other_episodes_of_it_are_missing()
+        {
+            GivenSeasonSearchForSingleEpisode();
+
+            var allCriteria = WatchForSearchCriteria();
+
+            await Subject.EpisodeSearch(_xemEpisodes.First(), true, false);
+
+            allCriteria.OfType<SingleEpisodeSearchCriteria>().Should().BeEmpty();
+
+            var criteria = allCriteria.OfType<SeasonSearchCriteria>().Single();
+            criteria.SeasonNumber.Should().Be(7);
+            criteria.Episodes.Should().HaveCount(3);
+            criteria.Episodes.First().Should().Be(_xemEpisodes.First());
+        }
+
+        [Test]
+        public async Task should_search_one_episode_when_season_search_is_turned_off()
+        {
+            GivenSeasonSearchForSingleEpisode();
+
+            Mocker.GetMock<IConfigService>()
+                  .SetupGet(s => s.SearchSeasonForSingleEpisode)
+                  .Returns(false);
+
+            var allCriteria = WatchForSearchCriteria();
+
+            await Subject.EpisodeSearch(_xemEpisodes.First(), true, false);
+
+            allCriteria.OfType<SeasonSearchCriteria>().Should().BeEmpty();
+            allCriteria.OfType<SingleEpisodeSearchCriteria>().Should().HaveCount(1);
+        }
+
+        [Test]
+        public async Task should_search_one_episode_for_interactive_search()
+        {
+            GivenSeasonSearchForSingleEpisode();
+
+            var allCriteria = WatchForSearchCriteria();
+
+            Mocker.GetMock<IIndexerFactory>()
+                  .Setup(s => s.InteractiveSearchEnabled(true))
+                  .Returns(new List<IIndexer> { _mockIndexer.Object });
+
+            await Subject.EpisodeSearch(_xemEpisodes.First(), true, true);
+
+            allCriteria.OfType<SeasonSearchCriteria>().Should().BeEmpty();
+        }
+
+        [Test]
+        public async Task should_leave_out_unmonitored_unaired_and_cutoff_met_episodes()
+        {
+            GivenSeasonSearchForSingleEpisode();
+
+            _xemEpisodes[1].Monitored = false;
+            _xemEpisodes[2].AirDateUtc = DateTime.UtcNow.AddDays(7);
+
+            var allCriteria = WatchForSearchCriteria();
+
+            await Subject.EpisodeSearch(_xemEpisodes.First(), true, false);
+
+            allCriteria.OfType<SeasonSearchCriteria>().Should().BeEmpty();
+            allCriteria.OfType<SingleEpisodeSearchCriteria>().Should().HaveCount(1);
+        }
+
+        [Test]
+        public async Task should_search_for_multi_season_packs_when_only_other_seasons_are_wanted()
+        {
+            GivenSeasonSearchForSingleEpisode();
+
+            Mocker.GetMock<IConfigService>()
+                  .SetupGet(s => s.PartialMultiSeasonPacks)
+                  .Returns(true);
+
+            _xemSeries.SeriesType = SeriesTypes.Standard;
+            _xemEpisodes[1].SeasonNumber = 8;
+            _xemEpisodes[2].SeasonNumber = 9;
+
+            Mocker.GetMock<IEpisodeService>()
+                  .Setup(v => v.GetEpisodeBySeries(_xemSeries.Id))
+                  .Returns(_xemEpisodes);
+
+            var searchedForPacks = new List<bool>();
+
+            _mockIndexer.Setup(v => v.Fetch(It.IsAny<SingleEpisodeSearchCriteria>()))
+                .Callback<SingleEpisodeSearchCriteria>(s => searchedForPacks.Add(s.SearchForMultiSeasonPacks))
+                .ReturnsAsync(new List<Parser.Model.ReleaseInfo>());
+
+            await Subject.EpisodeSearch(_xemEpisodes.First(), true, false);
+
+            searchedForPacks.Should().Contain(true);
+        }
+
+        [Test]
+        public async Task should_not_look_at_other_seasons_without_partial_multi_season_packs()
+        {
+            GivenSeasonSearchForSingleEpisode();
+
+            _xemSeries.SeriesType = SeriesTypes.Standard;
+            _xemEpisodes[1].SeasonNumber = 8;
+            _xemEpisodes[2].SeasonNumber = 9;
+
+            Mocker.GetMock<IEpisodeService>()
+                  .Setup(v => v.GetEpisodeBySeries(_xemSeries.Id))
+                  .Returns(_xemEpisodes);
+
+            var searchedForPacks = new List<bool>();
+
+            _mockIndexer.Setup(v => v.Fetch(It.IsAny<SingleEpisodeSearchCriteria>()))
+                .Callback<SingleEpisodeSearchCriteria>(s => searchedForPacks.Add(s.SearchForMultiSeasonPacks))
+                .ReturnsAsync(new List<Parser.Model.ReleaseInfo>());
+
+            await Subject.EpisodeSearch(_xemEpisodes.First(), true, false);
+
+            searchedForPacks.Should().Equal(false);
+        }
+
+        [TestCase(true, 2)]
+        [TestCase(false, 1)]
+        public async Task should_include_episodes_with_files_only_when_cutoff_is_not_met(bool cutoffNotMet, int expectedEpisodes)
+        {
+            GivenSeasonSearchForSingleEpisode();
+
+            _xemEpisodes.RemoveAt(2);
+            _xemEpisodes[1].EpisodeFileId = 5;
+
+            var file = new EpisodeFile { Id = 5, Quality = new QualityModel(Quality.HDTV720p) };
+
+            Mocker.GetMock<IMediaFileService>()
+                  .Setup(s => s.GetFilesBySeason(_xemSeries.Id, 7))
+                  .Returns(new List<EpisodeFile> { file });
+
+            Mocker.GetMock<IQualityProfileService>()
+                  .Setup(s => s.Get(It.IsAny<int>()))
+                  .Returns(new QualityProfile());
+
+            Mocker.GetMock<ICustomFormatCalculationService>()
+                  .Setup(s => s.ParseCustomFormat(file, _xemSeries))
+                  .Returns(new List<CustomFormat>());
+
+            Mocker.GetMock<IUpgradableSpecification>()
+                  .Setup(s => s.CutoffNotMet(It.IsAny<QualityProfile>(), file.Quality, It.IsAny<List<CustomFormat>>(), null))
+                  .Returns(cutoffNotMet);
+
+            var allCriteria = WatchForSearchCriteria();
+
+            await Subject.EpisodeSearch(_xemEpisodes.First(), true, false);
+
+            if (expectedEpisodes == 1)
+            {
+                allCriteria.OfType<SeasonSearchCriteria>().Should().BeEmpty();
+                allCriteria.OfType<SingleEpisodeSearchCriteria>().Should().HaveCount(1);
+            }
+            else
+            {
+                allCriteria.OfType<SeasonSearchCriteria>().Single().Episodes.Should().HaveCount(expectedEpisodes);
+            }
         }
     }
 }

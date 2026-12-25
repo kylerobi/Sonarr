@@ -30,6 +30,7 @@ start "$image"
 logs=$(docker logs "$name" 2>&1)
 grep -qF "Version $version" <<< "$logs" || { echo "FAIL: Sonarr did not report version $version" >&2; exit 1; }
 if grep -E '\[Fatal\]|SQLiteException|Migration.*(failed|error)' <<< "$logs"; then echo "FAIL: errors at startup" >&2; exit 1; fi
+docker exec -u abc "$name" /app/sonarr/bin/ffprobe -version >/dev/null || { echo "FAIL: Sonarr's user can't run ffprobe" >&2; exit 1; }
 if [ -n "$previous" ]; then
   docker exec "$name" sh -c 'ls /config/Backups/pre-upgrade/*.tar.gz' || { echo "FAIL: no backup before the upgrade" >&2; exit 1; }
 fi
