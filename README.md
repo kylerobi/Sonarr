@@ -2,7 +2,7 @@
 
 > [!IMPORTANT]
 > This is an independent fork of Sonarr that adds multi-season and partial pack support. The Sonarr team has not reviewed or approved these changes.
-> Open pull requests and issues for it [in this repository](https://github.com/kylerobi/Sonarr), never at Sonarr/Sonarr (GitHub suggests that one by default, so set the base repository to `kylerobi/Sonarr`), and don't ask the Sonarr team for support with it.
+> Open pull requests and issues for it [in this repository](https://github.com/kylerobi/Sonarr), never at Sonarr/Sonarr, and don't ask the Sonarr team for support with it.
 
 [![Translated](https://translate.servarr.com/widget/servarr/sonarr/svg-badge.svg)](https://translate.servarr.com/engage/servarr/)
 [![Backers on Open Collective](https://opencollective.com/Sonarr/backers/badge.svg)](#backers)

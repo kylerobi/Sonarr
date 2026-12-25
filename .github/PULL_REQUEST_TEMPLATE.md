@@ -1,4 +1,4 @@
-<!-- This fork's changes are not approved by the Sonarr team. Set the base repository to kylerobi/Sonarr, never Sonarr/Sonarr. -->
+<!-- This fork's changes are not approved by the Sonarr team. Open pull requests here, never at Sonarr/Sonarr. -->
 
 #### Description
 
