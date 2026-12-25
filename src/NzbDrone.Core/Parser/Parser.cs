@@ -567,7 +567,7 @@ namespace NzbDrone.Core.Parser
         private static readonly Regex SpecialEpisodeWordRegex = new Regex(@"\b(part|special|edition|christmas)\b\s?", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
         // Releases of a whole show that don't list season numbers: "Show.Complete.Series.1080p", "Show (1999) Complete Collection", "Show - All Seasons"
-        private static readonly Regex CompleteSeriesRegex = new Regex(@"^(?<title>.+?)[-_. ]+[\(\[\{]?(?:the[-_. ]+)?(?:(?:complete|full|entire|total)(?:[-_. ]+(?:tv|series|show))*[-_. ]+(?:series|serie|show|collection|seasons?|boxset|box[-_. ]?set|run|saga|anthology)|all[-_. ]+seasons|int[ée]grale|serie[-_. ]completa|komplette?[-_. ]serie|box[-_. ]?set|boxset)(?![a-z0-9])",
+        private static readonly Regex CompleteSeriesRegex = new Regex(@"^(?<title>.+?)[-_. ]+[\(\[\{]?(?:the[-_. ]+)?(?:(?:complete|full|entire|total)(?:[-_. ]+(?:tv|series|show))*[-_. ]+(?:series|serie|show|collection|seasons?|boxset|box[-_. ]?set|run|saga|anthology)|(?:complete[-_. ]+)?all[-_. ]+seasons|int[ée]grale|serie[-_. ]completa|komplette?[-_. ]serie|box[-_. ]?set|boxset)(?![a-z0-9])",
                                                                 RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
         private static readonly Regex DuplicateSpacesRegex = new Regex(@"\s{2,}", RegexOptions.Compiled);

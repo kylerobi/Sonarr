@@ -184,6 +184,8 @@ namespace NzbDrone.Core.Test.ParserTests
         [TestCase("Series.Title.Complete.Series.1080p.BluRay.x265-GRP", "Series Title")]
         [TestCase("Series Title (2005) Complete Collection 720p WEB-DL", "Series Title (2005)")]
         [TestCase("Series.Title.All.Seasons.1080p.WEB-DL.x264-GRP", "Series Title")]
+        [TestCase("Series Title Complete All Seasons OVAs and Movies [BD]", "Series Title")]
+        [TestCase("Series T Complete All Seasons OVAs and Movies [BD]", "Series T")]
         [TestCase("Series Title - The Complete Series [BD 1080p]", "Series Title")]
         [TestCase("Series.Title.Boxset.480p.DVDRip", "Series Title")]
         [TestCase("Series.Title.Integrale.FRENCH.1080p", "Series Title")]
