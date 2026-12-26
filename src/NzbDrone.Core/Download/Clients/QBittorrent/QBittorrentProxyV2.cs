@@ -296,6 +296,12 @@ namespace NzbDrone.Core.Download.Clients.QBittorrent
                 request.AddFormParameter("category", settings.TvCategory);
             }
 
+            if (hold != HoldState.None)
+            {
+                // Tells which torrents wait for Sonarr to start them, from ones someone stopped
+                request.AddFormParameter("tags", QBittorrent.SelectingFilesTag);
+            }
+
             if (hold == HoldState.Stopped)
             {
                 request.AddFormParameter(GetApiVersion(settings) >= new Version(2, 11, 0) ? "stopped" : "paused", true);

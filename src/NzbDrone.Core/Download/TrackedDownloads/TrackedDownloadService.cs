@@ -244,8 +244,8 @@ namespace NzbDrone.Core.Download.TrackedDownloads
 
         private void RestorePartialPack(RemoteEpisode remoteEpisode, List<EpisodeHistory> historyItems)
         {
-            // Only part of a multi-season pack may have been grabbed, the rest of it isn't downloaded or imported
-            if (remoteEpisode?.ParsedEpisodeInfo is not { FullSeason: true, IsMultiSeason: true } || remoteEpisode.Episodes.Empty())
+            // Only part of a season or multi-season pack may have been grabbed, the rest of it isn't downloaded or imported
+            if (remoteEpisode?.ParsedEpisodeInfo is not { FullSeason: true } || remoteEpisode.Episodes.Empty())
             {
                 return;
             }

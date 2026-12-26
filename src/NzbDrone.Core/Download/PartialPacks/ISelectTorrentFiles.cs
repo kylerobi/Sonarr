@@ -23,6 +23,11 @@ namespace NzbDrone.Core.Download.PartialPacks
         void MarkTorrentFileSelectionApplied(string downloadId);
 
         /// <summary>
+        /// True for a torrent that was added stopped so its files could be chosen first, until it's started.
+        /// </summary>
+        bool IsWaitingForFileSelection(string downloadId);
+
+        /// <summary>
         /// Holds a torrent that has none of the wanted episodes, until the next refresh removes it or seeds what it already has.
         /// </summary>
         void HoldTorrentWithoutWantedFiles(string downloadId);

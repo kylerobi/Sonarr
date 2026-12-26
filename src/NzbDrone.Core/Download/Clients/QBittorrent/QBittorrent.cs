@@ -456,10 +456,7 @@ namespace NzbDrone.Core.Download.Clients.QBittorrent
 
         public bool IsTorrentFileSelectionApplied(string downloadId)
         {
-            var torrent = Proxy.GetTorrent(downloadId.ToLower(), Settings);
-
-            return torrent?.Tags != null &&
-                   torrent.Tags.Split(',').Any(t => t.Trim().Equals(PartialDownloadTag, StringComparison.OrdinalIgnoreCase));
+            return HasTag(downloadId, PartialDownloadTag);
         }
 
         public void MarkTorrentFileSelectionApplied(string downloadId)
@@ -468,6 +465,14 @@ namespace NzbDrone.Core.Download.Clients.QBittorrent
         }
 
         public const string ChooseFilesTag = "sonarr-choose-files";
+
+        // On torrents that were added stopped, until their files are chosen and they're started
+        public const string SelectingFilesTag = "sonarr-selecting";
+
+        public bool IsWaitingForFileSelection(string downloadId)
+        {
+            return HasTag(downloadId, SelectingFilesTag);
+        }
 
         public void HoldTorrentWithoutWantedFiles(string downloadId)
         {
@@ -479,10 +484,15 @@ namespace NzbDrone.Core.Download.Clients.QBittorrent
 
         public bool IsHeldWithoutWantedFiles(string downloadId)
         {
+            return HasTag(downloadId, ChooseFilesTag);
+        }
+
+        private bool HasTag(string downloadId, string tag)
+        {
             var torrent = Proxy.GetTorrent(downloadId.ToLower(), Settings);
 
             return torrent?.Tags != null &&
-                   torrent.Tags.Split(',').Any(t => t.Trim().Equals(ChooseFilesTag, StringComparison.OrdinalIgnoreCase));
+                   torrent.Tags.Split(',').Any(t => t.Trim().Equals(tag, StringComparison.OrdinalIgnoreCase));
         }
 
         public void ContinueTorrent(string downloadId)
@@ -517,7 +527,7 @@ namespace NzbDrone.Core.Download.Clients.QBittorrent
                 Proxy.SetFilePriority(hash, notStarted, 0, Settings);
             }
 
-            Proxy.RemoveTags(hash, new[] { ChooseFilesTag }, Settings);
+            Proxy.RemoveTags(hash, new[] { ChooseFilesTag, SelectingFilesTag }, Settings);
             Proxy.StartTorrent(hash, Settings);
         }
 
@@ -525,7 +535,7 @@ namespace NzbDrone.Core.Download.Clients.QBittorrent
         {
             var hash = downloadId.ToLower();
 
-            Proxy.RemoveTags(hash, new[] { ChooseFilesTag }, Settings);
+            Proxy.RemoveTags(hash, new[] { ChooseFilesTag, SelectingFilesTag }, Settings);
 
             switch ((QBittorrentState)Settings.InitialState)
             {
