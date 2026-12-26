@@ -469,7 +469,7 @@ namespace NzbDrone.Core.Download.Clients.QBittorrent
 
         public const string ChooseFilesTag = "sonarr-choose-files";
 
-        public void PauseTorrentForFileChoice(string downloadId)
+        public void HoldTorrentWithoutWantedFiles(string downloadId)
         {
             var hash = downloadId.ToLower();
 
@@ -477,7 +477,7 @@ namespace NzbDrone.Core.Download.Clients.QBittorrent
             Proxy.PauseTorrent(hash, Settings);
         }
 
-        public bool IsWaitingForFileChoice(string downloadId)
+        public bool IsHeldWithoutWantedFiles(string downloadId)
         {
             var torrent = Proxy.GetTorrent(downloadId.ToLower(), Settings);
 
@@ -524,6 +524,8 @@ namespace NzbDrone.Core.Download.Clients.QBittorrent
         public void StartAfterFileSelection(string downloadId)
         {
             var hash = downloadId.ToLower();
+
+            Proxy.RemoveTags(hash, new[] { ChooseFilesTag }, Settings);
 
             switch ((QBittorrentState)Settings.InitialState)
             {

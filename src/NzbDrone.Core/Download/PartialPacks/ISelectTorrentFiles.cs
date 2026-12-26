@@ -23,14 +23,14 @@ namespace NzbDrone.Core.Download.PartialPacks
         void MarkTorrentFileSelectionApplied(string downloadId);
 
         /// <summary>
-        /// Pauses the torrent until someone has chosen its files in the download client.
+        /// Holds a torrent that has none of the wanted episodes, until the next refresh removes it or seeds what it already has.
         /// </summary>
-        void PauseTorrentForFileChoice(string downloadId);
+        void HoldTorrentWithoutWantedFiles(string downloadId);
 
         /// <summary>
-        /// True when the torrent was paused by <see cref="PauseTorrentForFileChoice"/>.
+        /// True when the torrent is held by <see cref="HoldTorrentWithoutWantedFiles"/>.
         /// </summary>
-        bool IsWaitingForFileChoice(string downloadId);
+        bool IsHeldWithoutWantedFiles(string downloadId);
 
         /// <summary>
         /// Makes a torrent that finished earlier download again, and puts it back where it's tracked.

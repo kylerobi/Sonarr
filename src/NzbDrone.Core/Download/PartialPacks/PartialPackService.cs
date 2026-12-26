@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using NLog;
 using NzbDrone.Common.Extensions;
@@ -76,6 +77,11 @@ namespace NzbDrone.Core.Download.PartialPacks
 
         // Series to search on the next refresh, once the queue no longer lists the episodes a pack lacks
         private readonly ConcurrentDictionary<int, byte> _searchOnNextRefresh = new();
+
+        // Episodes imported by another download while a magnet link had no file list yet, by download
+        private readonly ConcurrentDictionary<string, List<ImportedEpisodes>> _importedBeforeFileList = new(StringComparer.OrdinalIgnoreCase);
+
+        private record ImportedEpisodes(HashSet<int> EpisodeIds, EpisodeFile File);
 
         private record ChosenFiles(string Signature, HashSet<int> EpisodeIds);
 
@@ -207,7 +213,7 @@ namespace NzbDrone.Core.Download.PartialPacks
 
             // The torrent is already in the download client for other episodes: leave what it downloads as it is.
             // The episodes it lacks are searched for separately when the queue is refreshed.
-            if (!selection.Matched && fileSelector.IsTorrentFileSelectionApplied(downloadId) && !fileSelector.IsWaitingForFileChoice(downloadId))
+            if (!selection.Matched && fileSelector.IsTorrentFileSelectionApplied(downloadId) && !fileSelector.IsHeldWithoutWantedFiles(downloadId))
             {
                 _logger.Info("{0} is already downloading other episodes and doesn't contain the wanted ones, left it as it was", remoteEpisode.Release?.Title ?? downloadId);
 
@@ -224,20 +230,34 @@ namespace NzbDrone.Core.Download.PartialPacks
 
                 _logger.Info("Downloading {0} of {1} files from {2}", files.Count(f => selection.WantedFiles.Contains(f.Index)), files.Count, remoteEpisode.Release?.Title ?? downloadId);
             }
-            else
+            else if (selection.OnlyOtherEpisodes)
             {
-                // Downloading everything could fill the disk, so the torrent waits until someone chooses what to download
-                _logger.Warn("Couldn't match the files in {0} to the wanted episodes, paused it until the files are chosen in the download client", remoteEpisode.Release?.Title ?? downloadId);
-
-                fileSelector.PauseTorrentForFileChoice(downloadId);
+                // It has nothing that's wanted: held until the next refresh, which removes it, or seeds what it already has
+                fileSelector.HoldTorrentWithoutWantedFiles(downloadId);
 
                 return true;
             }
+            else
+            {
+                SkipOtherEpisodes(fileSelector, downloadId, remoteEpisode, selection, files);
+            }
 
-            fileSelector.MarkTorrentFileSelectionApplied(downloadId);
+            // Marked last: when starting it fails, the next refresh tries again instead of leaving it stopped
             fileSelector.StartAfterFileSelection(downloadId);
+            fileSelector.MarkTorrentFileSelectionApplied(downloadId);
 
             return true;
+        }
+
+        // Some files couldn't be matched to an episode, and may be the wanted ones. The torrent is never stopped for that:
+        // only the files that are clearly other episodes are turned off.
+        private void SkipOtherEpisodes(ISelectTorrentFiles fileSelector, string downloadId, RemoteEpisode remoteEpisode, PackFileSelectionResult selection, List<TorrentFileSelection> files)
+        {
+            var skip = files.Where(f => f.Wanted && f.Progress < 1 && selection.OtherEpisodeFiles.Contains(f.Index)).Select(f => f.Index).ToList();
+
+            fileSelector.SetTorrentFilesWanted(downloadId, skip, false);
+
+            _logger.Warn("Couldn't match every file in {0} to an episode, turned off {1} files that are other episodes and downloading the rest", remoteEpisode.Release?.Title ?? downloadId, skip.Count);
         }
 
         public IEnumerable<Episode> DownloadFromExistingPacks(Series series, List<Episode> episodes)
@@ -442,9 +462,10 @@ namespace NzbDrone.Core.Download.PartialPacks
                 _commandQueueManager.Push(new MissingEpisodeSearchCommand(seriesId));
             }
 
+            SkipEpisodesImportedBeforeFileList(message.TrackedDownloads);
+
             foreach (var trackedDownload in message.TrackedDownloads)
             {
-                WarnWhenWaitingForFileChoice(trackedDownload);
                 SkipExtrasOfDownloadingPack(trackedDownload);
 
                 if (trackedDownload.FileSelectionChecked ||
@@ -470,6 +491,11 @@ namespace NzbDrone.Core.Download.PartialPacks
                         continue;
                     }
 
+                    if (StartHeldPack(trackedDownload, fileSelector))
+                    {
+                        continue;
+                    }
+
                     // Magnet links only have a file list once the client has the torrent's metadata
                     if (!fileSelector.IsTorrentFileSelectionApplied(downloadId) &&
                         !ApplyFileSelection(downloadClient, downloadId, trackedDownload.RemoteEpisode))
@@ -484,6 +510,36 @@ namespace NzbDrone.Core.Download.PartialPacks
                     _logger.Warn(ex, "Couldn't select the wanted files of {0}", trackedDownload.DownloadItem.Title);
                 }
             }
+        }
+
+        // Earlier versions stopped a pack whose files couldn't be matched until someone chose them. Those are started again.
+        private bool StartHeldPack(TrackedDownload trackedDownload, ISelectTorrentFiles fileSelector)
+        {
+            var downloadId = trackedDownload.DownloadItem.DownloadId;
+            var remoteEpisode = trackedDownload.RemoteEpisode;
+
+            if (remoteEpisode.Series == null || !fileSelector.IsHeldWithoutWantedFiles(downloadId))
+            {
+                return false;
+            }
+
+            var files = fileSelector.GetTorrentFileSelection(downloadId);
+
+            if (files.Empty())
+            {
+                return true;
+            }
+
+            var selection = _packFileSelector.Select(remoteEpisode.Series, remoteEpisode.Episodes.Select(e => e.Id).ToList(), files);
+
+            if (!selection.Matched)
+            {
+                SkipOtherEpisodes(fileSelector, downloadId, remoteEpisode, selection, files);
+            }
+
+            fileSelector.StartAfterFileSelection(downloadId);
+
+            return true;
         }
 
         // A season pack that is downloaded whole (a magnet link had no file list when it was grabbed, or it was grabbed
@@ -520,7 +576,7 @@ namespace NzbDrone.Core.Download.PartialPacks
                     return;
                 }
 
-                if (fileSelector.IsWaitingForFileChoice(downloadId))
+                if (fileSelector.IsHeldWithoutWantedFiles(downloadId))
                 {
                     return;
                 }
@@ -559,7 +615,7 @@ namespace NzbDrone.Core.Download.PartialPacks
             var downloadId = trackedDownload.DownloadItem.DownloadId;
             var remoteEpisode = trackedDownload.RemoteEpisode;
 
-            if (remoteEpisode.Series == null || fileSelector.IsWaitingForFileChoice(downloadId))
+            if (remoteEpisode.Series == null || fileSelector.IsHeldWithoutWantedFiles(downloadId))
             {
                 return;
             }
@@ -628,7 +684,7 @@ namespace NzbDrone.Core.Download.PartialPacks
             var downloadId = trackedDownload.DownloadItem.DownloadId;
             var remoteEpisode = trackedDownload.RemoteEpisode;
 
-            if (remoteEpisode.Series == null || remoteEpisode.Episodes.Empty() || !fileSelector.IsWaitingForFileChoice(downloadId))
+            if (remoteEpisode.Series == null || remoteEpisode.Episodes.Empty() || !fileSelector.IsHeldWithoutWantedFiles(downloadId))
             {
                 return false;
             }
@@ -714,30 +770,6 @@ namespace NzbDrone.Core.Download.PartialPacks
             return infoHash.IsNullOrWhiteSpace() ? null : "infohash:" + infoHash.ToLowerInvariant();
         }
 
-        private void WarnWhenWaitingForFileChoice(TrackedDownload trackedDownload)
-        {
-            if (trackedDownload.RemoteEpisode is not { IsPartialPack: true } ||
-                trackedDownload.DownloadItem.Status != DownloadItemStatus.Paused ||
-                trackedDownload.State != TrackedDownloadState.Downloading)
-            {
-                return;
-            }
-
-            try
-            {
-                var downloadClient = _downloadClientProvider.Get(trackedDownload.DownloadClient);
-
-                if (downloadClient is ISelectTorrentFiles fileSelector && fileSelector.IsWaitingForFileChoice(trackedDownload.DownloadItem.DownloadId))
-                {
-                    trackedDownload.Warn("Sonarr couldn't tell which files are the wanted episodes, so it paused this torrent instead of downloading all {0}. Choose the files in the download client and resume it, or remove it from the queue.", trackedDownload.DownloadItem.TotalSize.SizeSuffix());
-                }
-            }
-            catch (Exception ex)
-            {
-                _logger.Debug(ex, "Couldn't check if {0} is waiting for its files to be chosen", trackedDownload.DownloadItem.Title);
-            }
-        }
-
         private bool IsMissingOrUpgradable(Episode episode, RemoteEpisode remoteEpisode)
         {
             if (episode.EpisodeFileId == 0)
@@ -802,6 +834,36 @@ namespace NzbDrone.Core.Download.PartialPacks
             }
         }
 
+        private void SkipEpisodesImportedBeforeFileList(List<TrackedDownload> trackedDownloads)
+        {
+            foreach (var downloadId in _importedBeforeFileList.Keys.ToList())
+            {
+                if (!_importedBeforeFileList.TryRemove(downloadId, out var imports))
+                {
+                    continue;
+                }
+
+                var trackedDownload = trackedDownloads.FirstOrDefault(t => downloadId.Equals(t.DownloadItem?.DownloadId, StringComparison.OrdinalIgnoreCase));
+
+                foreach (var import in imports)
+                {
+                    if (trackedDownload?.RemoteEpisode?.Series == null || trackedDownload.State != TrackedDownloadState.Downloading)
+                    {
+                        break;
+                    }
+
+                    try
+                    {
+                        SkipImportedEpisodes(trackedDownload, import.EpisodeIds, import.File);
+                    }
+                    catch (Exception ex)
+                    {
+                        _logger.Warn(ex, "Couldn't skip already imported episodes in {0}", trackedDownload.DownloadItem.Title);
+                    }
+                }
+            }
+        }
+
         private void SkipImportedEpisodes(TrackedDownload trackedDownload, HashSet<int> importedIds, EpisodeFile imported)
         {
             var remoteEpisode = trackedDownload.RemoteEpisode;
@@ -822,8 +884,11 @@ namespace NzbDrone.Core.Download.PartialPacks
             var downloadId = trackedDownload.DownloadItem.DownloadId;
             var files = fileSelector.GetTorrentFileSelection(downloadId);
 
+            // Magnet links only have a file list once the client has the torrent's metadata: done on a later refresh
             if (files.Empty())
             {
+                _importedBeforeFileList.GetOrAdd(downloadId, _ => new List<ImportedEpisodes>()).Add(new ImportedEpisodes(importedIds, imported));
+
                 return;
             }
 
@@ -831,7 +896,7 @@ namespace NzbDrone.Core.Download.PartialPacks
 
             if (remaining.Empty())
             {
-                _logger.Info("{0} only has episodes that are already imported and not upgraded by it, stopped it, the torrent stays and seeds what it downloaded", trackedDownload.DownloadItem.Title);
+                _logger.Info("{0} only has episodes that are already imported and not upgraded by it, turned its files off, the torrent keeps running and seeds what it downloaded", trackedDownload.DownloadItem.Title);
 
                 // The torrent stays in the client. Files that already started finish when the setting is off.
                 if (_configService.StopStartedDuplicateFiles)
@@ -845,6 +910,13 @@ namespace NzbDrone.Core.Download.PartialPacks
                     fileSelector.SeedWhatWasDownloaded(downloadId);
                 }
 
+                // Added stopped until its files were chosen, which is done now
+                if (remoteEpisode.IsPartialPack && !fileSelector.IsTorrentFileSelectionApplied(downloadId))
+                {
+                    fileSelector.StartAfterFileSelection(downloadId);
+                    fileSelector.MarkTorrentFileSelectionApplied(downloadId);
+                }
+
                 RememberFinishedElsewhere(trackedDownload);
 
                 return;
@@ -852,21 +924,24 @@ namespace NzbDrone.Core.Download.PartialPacks
 
             var selection = _packFileSelector.Select(remoteEpisode.Series, remaining.Select(e => e.Id).ToList(), files);
 
-            if (!selection.Matched)
-            {
-                return;
-            }
-
-            var skip = files.Where(f => f.Wanted && f.Progress < 1 && (f.Progress <= 0 || _configService.StopStartedDuplicateFiles) && !selection.WantedFiles.Contains(f.Index)).Select(f => f.Index).ToList();
+            // Only files that are clearly other episodes, and what belongs to them. A video that couldn't be matched is left on.
+            var skip = files.Where(f => f.Wanted && f.Progress < 1 && (f.Progress <= 0 || _configService.StopStartedDuplicateFiles))
+                            .Where(f => selection.OtherEpisodeFiles.Contains(f.Index) ||
+                                        (selection.Matched && !selection.WantedFiles.Contains(f.Index) && !MediaFileExtensions.Extensions.Contains(Path.GetExtension(f.RelativePath))))
+                            .Select(f => f.Index)
+                            .ToList();
 
             if (skip.Any())
             {
                 fileSelector.SetTorrentFilesWanted(downloadId, skip, false);
-                _logger.Info("{0}: {1} files are already imported and not upgraded by it, stopped them and kept downloading the rest", trackedDownload.DownloadItem.Title, skip.Count);
+                _logger.Info("{0}: {1} files are already imported and not upgraded by it, turned them off and kept downloading the rest", trackedDownload.DownloadItem.Title, skip.Count);
             }
 
-            remoteEpisode.PackEpisodes ??= remoteEpisode.Episodes;
-            remoteEpisode.Episodes = remaining;
+            // A pack that is downloaded whole stays that way, so it's never held or removed for the episodes that are left
+            if (remoteEpisode.IsPartialPack && selection.Matched)
+            {
+                remoteEpisode.Episodes = remaining;
+            }
         }
 
         private void RememberFinishedElsewhere(TrackedDownload trackedDownload)

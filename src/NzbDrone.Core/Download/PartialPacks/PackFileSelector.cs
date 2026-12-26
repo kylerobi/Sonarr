@@ -36,7 +36,12 @@ namespace NzbDrone.Core.Download.PartialPacks
         public HashSet<int> CoveredEpisodeIds { get; } = new();
 
         /// <summary>
-        /// False when the files couldn't be matched to the wanted episodes, so the whole torrent should be downloaded.
+        /// Video files that are clearly other episodes than the wanted ones.
+        /// </summary>
+        public HashSet<int> OtherEpisodeFiles { get; } = new();
+
+        /// <summary>
+        /// False when the files couldn't be matched to the wanted episodes, so everything but the other episodes should be downloaded.
         /// </summary>
         public bool Matched { get; set; }
 
@@ -137,6 +142,7 @@ namespace NzbDrone.Core.Download.PartialPacks
                 else
                 {
                     unwantedVideoDirectories.Add(GetDirectory(video.RelativePath));
+                    result.OtherEpisodeFiles.Add(video.Index);
                 }
             }
 

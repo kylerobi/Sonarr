@@ -402,6 +402,19 @@ namespace NzbDrone.Core.Test.Download.PartialPacks
         }
 
         [Test]
+        public void should_tell_which_files_are_other_episodes_and_not_guess()
+        {
+            var files = Files(
+                "Pack/Season 1/Series.S01E01.mkv",
+                "Pack/Season 1/Series.S01E02.mkv",
+                "Pack/Series.S03E26.mkv",
+                "Pack/something else.mkv",
+                "Pack/readme.txt");
+
+            Subject.Select(_series, Season(3), files).OtherEpisodeFiles.Should().BeEquivalentTo(new[] { 0, 1 });
+        }
+
+        [Test]
         public void should_tell_when_every_file_is_another_episode()
         {
             var files = Files(

@@ -9,6 +9,7 @@ using NzbDrone.Core.Datastore;
 using NzbDrone.Core.DecisionEngine;
 using NzbDrone.Core.DecisionEngine.Specifications;
 using NzbDrone.Core.Download;
+using NzbDrone.Core.Download.Clients;
 using NzbDrone.Core.Download.PartialPacks;
 using NzbDrone.Core.Download.TrackedDownloads;
 using NzbDrone.Core.History;
@@ -24,7 +25,6 @@ using NzbDrone.Core.Profiles.Qualities;
 using NzbDrone.Core.Qualities;
 using NzbDrone.Core.Test.Framework;
 using NzbDrone.Core.Tv;
-using NzbDrone.Test.Common;
 
 namespace NzbDrone.Core.Test.Download.PartialPacks
 {
@@ -199,7 +199,7 @@ namespace NzbDrone.Core.Test.Download.PartialPacks
 
             _downloadClient.Verify(c => c.SetTorrentFilesWanted("HASH", It.Is<IReadOnlyCollection<int>>(l => l.SequenceEqual(new[] { 4, 5 })), false), Times.Once());
             _downloadClient.Verify(c => c.MarkTorrentFileSelectionApplied(It.IsAny<string>()), Times.Never());
-            _downloadClient.Verify(c => c.PauseTorrentForFileChoice(It.IsAny<string>()), Times.Never());
+            _downloadClient.Verify(c => c.HoldTorrentWithoutWantedFiles(It.IsAny<string>()), Times.Never());
         }
 
         [Test]
@@ -238,17 +238,51 @@ namespace NzbDrone.Core.Test.Download.PartialPacks
         }
 
         [Test]
-        public void should_pause_and_ask_when_files_cannot_be_matched()
+        public void should_start_and_only_turn_off_other_episodes_when_files_cannot_be_matched()
         {
             Subject.NarrowToWantedEpisodes(_remoteEpisode, null);
-            GivenSelection(false);
+            GivenSelectionWithOtherEpisodes(false, false, 0, 1);
 
             Subject.ApplyFileSelection(_downloadClient.Object, "HASH", _remoteEpisode).Should().BeTrue();
 
-            _downloadClient.Verify(c => c.SetTorrentFilesWanted(It.IsAny<string>(), It.IsAny<IReadOnlyCollection<int>>(), false), Times.Never());
-            _downloadClient.Verify(c => c.PauseTorrentForFileChoice("HASH"), Times.Once());
+            _downloadClient.Verify(c => c.SetTorrentFilesWanted("HASH", It.Is<IReadOnlyCollection<int>>(l => l.SequenceEqual(new[] { 0, 1 })), false), Times.Once());
+            _downloadClient.Verify(c => c.HoldTorrentWithoutWantedFiles(It.IsAny<string>()), Times.Never());
+            _downloadClient.Verify(c => c.StartAfterFileSelection("HASH"), Times.Once());
+            _downloadClient.Verify(c => c.MarkTorrentFileSelectionApplied("HASH"), Times.Once());
+        }
 
-            ExceptionVerification.ExpectedWarns(1);
+        [Test]
+        public void should_hold_a_pack_with_only_other_episodes_until_it_is_removed()
+        {
+            Subject.NarrowToWantedEpisodes(_remoteEpisode, null);
+            GivenSelectionWithOtherEpisodes(false, true, 0, 1, 2);
+
+            Subject.ApplyFileSelection(_downloadClient.Object, "HASH", _remoteEpisode).Should().BeTrue();
+
+            _downloadClient.Verify(c => c.HoldTorrentWithoutWantedFiles("HASH"), Times.Once());
+            _downloadClient.Verify(c => c.StartAfterFileSelection(It.IsAny<string>()), Times.Never());
+        }
+
+        [Test]
+        public void should_try_again_when_the_torrent_could_not_be_started()
+        {
+            Subject.NarrowToWantedEpisodes(_remoteEpisode, null);
+            GivenSelection(true, 3, 4, 5);
+            _downloadClient.Setup(c => c.StartAfterFileSelection("HASH")).Throws(new DownloadClientException("offline"));
+
+            Assert.Throws<DownloadClientException>(() => Subject.ApplyFileSelection(_downloadClient.Object, "HASH", _remoteEpisode));
+
+            _downloadClient.Verify(c => c.MarkTorrentFileSelectionApplied(It.IsAny<string>()), Times.Never());
+        }
+
+        private void GivenSelectionWithOtherEpisodes(bool matched, bool onlyOtherEpisodes, params int[] otherFiles)
+        {
+            var result = new PackFileSelectionResult { Matched = matched, OnlyOtherEpisodes = onlyOtherEpisodes };
+            result.OtherEpisodeFiles.UnionWith(otherFiles);
+
+            Mocker.GetMock<IPackFileSelector>()
+                  .Setup(s => s.Select(It.IsAny<Series>(), It.IsAny<IReadOnlyCollection<int>>(), It.IsAny<List<TorrentFileSelection>>()))
+                  .Returns(result);
         }
 
         [Test]
@@ -452,7 +486,7 @@ namespace NzbDrone.Core.Test.Download.PartialPacks
                   .Setup(s => s.Select(It.IsAny<Series>(), It.IsAny<IReadOnlyCollection<int>>(), It.IsAny<List<TorrentFileSelection>>()))
                   .Returns(new PackFileSelectionResult { Matched = false, OnlyOtherEpisodes = onlyOtherEpisodes });
 
-            _downloadClient.Setup(c => c.IsWaitingForFileChoice("HASH")).Returns(true);
+            _downloadClient.Setup(c => c.IsHeldWithoutWantedFiles("HASH")).Returns(true);
             trackedDownload.DownloadItem.Status = DownloadItemStatus.Paused;
 
             return trackedDownload;
@@ -505,13 +539,14 @@ namespace NzbDrone.Core.Test.Download.PartialPacks
         }
 
         [Test]
-        public void should_not_remove_a_pack_whose_files_could_be_wanted_episodes()
+        public void should_start_a_held_pack_whose_files_could_be_wanted_episodes()
         {
             var trackedDownload = GivenPackWaitingForFileChoice(false);
 
             Subject.Handle(new TrackedDownloadRefreshedEvent(new List<TrackedDownload> { trackedDownload }));
 
             _downloadClient.Verify(c => c.RemoveItem(It.IsAny<DownloadClientItem>(), It.IsAny<bool>()), Times.Never());
+            _downloadClient.Verify(c => c.StartAfterFileSelection("HASH"), Times.Once());
             trackedDownload.State.Should().Be(TrackedDownloadState.Downloading);
         }
 
@@ -542,7 +577,7 @@ namespace NzbDrone.Core.Test.Download.PartialPacks
 
             Subject.ApplyFileSelection(_downloadClient.Object, "HASH", _remoteEpisode).Should().BeTrue();
 
-            _downloadClient.Verify(c => c.PauseTorrentForFileChoice(It.IsAny<string>()), Times.Never());
+            _downloadClient.Verify(c => c.HoldTorrentWithoutWantedFiles(It.IsAny<string>()), Times.Never());
             _downloadClient.Verify(c => c.SetTorrentFilesWanted(It.IsAny<string>(), It.IsAny<IReadOnlyCollection<int>>(), It.IsAny<bool>()), Times.Never());
         }
 
@@ -554,7 +589,14 @@ namespace NzbDrone.Core.Test.Download.PartialPacks
             _remoteEpisode.PackEpisodes = _remoteEpisode.Episodes;
             _files.ForEach(f => f.Wanted = f.Index is >= 1 and <= 3);
 
-            GivenSelection(true, 2, 3);
+            var selection = new PackFileSelectionResult { Matched = true };
+            selection.WantedFiles.UnionWith(new[] { 2, 3 });
+            selection.OtherEpisodeFiles.Add(1);
+
+            Mocker.GetMock<IPackFileSelector>()
+                  .Setup(s => s.Select(It.IsAny<Series>(), It.IsAny<IReadOnlyCollection<int>>(), It.IsAny<List<TorrentFileSelection>>()))
+                  .Returns(selection);
+
             Mocker.GetMock<IProvideDownloadClient>().Setup(c => c.Get(5)).Returns(_downloadClient.Object);
 
             var trackedDownload = new TrackedDownload
@@ -632,6 +674,100 @@ namespace NzbDrone.Core.Test.Download.PartialPacks
 
             _downloadClient.Verify(c => c.SeedWhatWasDownloaded("HASH"), Times.Once());
             trackedDownload.State.Should().Be(TrackedDownloadState.Ignored);
+        }
+
+        private void GivenSingleEpisodeRelease()
+        {
+            _remoteEpisode.Episodes = _remoteEpisode.Episodes.Where(e => e.Id == 2).ToList();
+            _remoteEpisode.PackEpisodes = null;
+            _remoteEpisode.ParsedEpisodeInfo.FullSeason = false;
+            _files = new List<TorrentFileSelection> { new() { Index = 0, RelativePath = "Series.S01E02.mkv", Wanted = true, Progress = 0.4 } };
+        }
+
+        private void VerifyNeverStopped()
+        {
+            _downloadClient.Verify(c => c.HoldTorrentWithoutWantedFiles(It.IsAny<string>()), Times.Never());
+            _downloadClient.Verify(c => c.RemoveItem(It.IsAny<DownloadClientItem>(), It.IsAny<bool>()), Times.Never());
+        }
+
+        [Test]
+        public void should_only_turn_off_the_file_of_a_single_episode_release()
+        {
+            GivenDuplicateDownload(false);
+            GivenSingleEpisodeRelease();
+
+            Subject.Handle(GivenImportedEpisode(2));
+
+            _downloadClient.Verify(c => c.SetTorrentFilesWanted("HASH", It.Is<IReadOnlyCollection<int>>(l => l.SequenceEqual(new[] { 0 })), false), Times.Once());
+            VerifyNeverStopped();
+        }
+
+        [Test]
+        public void should_keep_a_single_episode_release_that_would_upgrade_the_imported_file()
+        {
+            GivenDuplicateDownload(true);
+            GivenSingleEpisodeRelease();
+
+            Subject.Handle(GivenImportedEpisode(2));
+
+            _downloadClient.Verify(c => c.SetTorrentFilesWanted(It.IsAny<string>(), It.IsAny<IReadOnlyCollection<int>>(), false), Times.Never());
+            VerifyNeverStopped();
+        }
+
+        [Test]
+        public void should_turn_off_the_file_of_a_magnet_link_once_its_file_list_is_there()
+        {
+            var trackedDownload = GivenDuplicateDownload(false);
+            GivenSingleEpisodeRelease();
+            var files = _files;
+            _files = new List<TorrentFileSelection>();
+
+            Subject.Handle(GivenImportedEpisode(2));
+            _downloadClient.Verify(c => c.SetTorrentFilesWanted(It.IsAny<string>(), It.IsAny<IReadOnlyCollection<int>>(), false), Times.Never());
+
+            _files = files;
+            Subject.Handle(new TrackedDownloadRefreshedEvent(new List<TrackedDownload> { trackedDownload }));
+
+            _downloadClient.Verify(c => c.SetTorrentFilesWanted("HASH", It.Is<IReadOnlyCollection<int>>(l => l.SequenceEqual(new[] { 0 })), false), Times.Once());
+            VerifyNeverStopped();
+        }
+
+        [Test]
+        public void should_leave_a_video_on_that_could_not_be_matched_when_another_episode_is_imported()
+        {
+            GivenDuplicateDownload(false);
+            _files[5].Wanted = true;
+
+            Subject.Handle(GivenImportedEpisode(2));
+
+            _downloadClient.Verify(c => c.SetTorrentFilesWanted("HASH", It.Is<IReadOnlyCollection<int>>(l => l.SequenceEqual(new[] { 1 })), false), Times.Once());
+            VerifyNeverStopped();
+        }
+
+        [Test]
+        public void should_keep_a_pack_downloaded_whole_running_when_one_of_its_episodes_was_imported_elsewhere()
+        {
+            GivenDuplicateDownload(false);
+            _remoteEpisode.PackEpisodes = null;
+
+            Subject.Handle(GivenImportedEpisode(2));
+
+            _remoteEpisode.IsPartialPack.Should().BeFalse();
+            _remoteEpisode.Episodes.Should().HaveCount(3);
+            _downloadClient.Verify(c => c.SetTorrentFilesWanted("HASH", It.Is<IReadOnlyCollection<int>>(l => l.SequenceEqual(new[] { 1 })), false), Times.Once());
+            VerifyNeverStopped();
+        }
+
+        [Test]
+        public void should_start_a_pack_still_waiting_for_its_selection_when_every_episode_was_imported_elsewhere()
+        {
+            GivenDuplicateDownload(false);
+            _remoteEpisode.Episodes = _remoteEpisode.Episodes.Where(e => e.Id == 2).ToList();
+
+            Subject.Handle(GivenImportedEpisode(2));
+
+            _downloadClient.Verify(c => c.StartAfterFileSelection("HASH"), Times.Once());
+            VerifyNeverStopped();
         }
     }
 }
