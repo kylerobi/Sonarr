@@ -15,6 +15,12 @@ namespace NzbDrone.Core.Download.PartialPacks
     public interface IPackFileSelector
     {
         PackFileSelectionResult Select(Series series, IReadOnlyCollection<int> wantedEpisodeIds, List<TorrentFileSelection> files);
+
+        /// <summary>
+        /// Indexes of the OVA, opening/ending and other extra files that aren't episodes, for a torrent that is otherwise downloaded whole.
+        /// Never every video of the torrent.
+        /// </summary>
+        HashSet<int> FindExtraFiles(Series series, List<TorrentFileSelection> files);
     }
 
     public class PackFileSelectionResult
@@ -45,7 +51,7 @@ namespace NzbDrone.Core.Download.PartialPacks
         private const string SpecialFollow = @"(?=[ ._]*(?:\d|v\d|$|[-\[\](){}+&,~]))";
 
         // Names that are never part of a regular episode, wherever they are in the name
-        private const string StrongSpecialPattern = @"(?<![a-z0-9])(?:ovas?|oads?|nc[ ._-]*(?:op|ed|opening|ending)s?|creditless|textless|clean[ ._-]+(?:opening|ending|op|ed)s?)(?:[ ._-]*\d+[a-z]?)?(?![a-z0-9])";
+        private const string StrongSpecialPattern = @"(?<![a-z0-9])(?:ovas?|oads?|nc[ ._-]*(?:op|ed|od|opening|ending)s?|creditless|textless|clean[ ._-]+(?:opening|ending|op|ed)s?)(?:[ ._-]*\d+[a-z]?)?(?![a-z0-9])";
 
         // Names that can also be ordinary words, so only when nothing but a number or a separator follows ("Special 3", not "Special Training")
         private const string WeakSpecialPattern = @"(?<![a-z0-9])(?:specials?|sps?|extras?|bonus|trailers?|teasers?|previews?|pvs?|cms?|menus?|featurettes?|behind[ ._-]+the[ ._-]+scenes|making[ ._-]+of)(?![a-z])" + SpecialFollow;
@@ -226,6 +232,39 @@ namespace NzbDrone.Core.Download.PartialPacks
             }
 
             return result;
+        }
+
+        public HashSet<int> FindExtraFiles(Series series, List<TorrentFileSelection> files)
+        {
+            var extras = new HashSet<int>();
+            var videos = files.Where(f => MediaFileExtensions.Extensions.Contains(Path.GetExtension(f.RelativePath))).ToList();
+            var seriesEpisodes = new Lazy<List<Episode>>(() => _episodeService.GetEpisodeBySeries(series.Id));
+            var sharedDirectory = GetSharedDirectory(videos);
+
+            // A special that names its season and episode is a real episode of the show, so only the others are extras
+            var extraVideos = videos.Where(v => !HasExplicitEpisode(v.RelativePath) && IsSpecial(series, v.RelativePath, sharedDirectory, seriesEpisodes)).ToList();
+
+            if (extraVideos.Empty() || extraVideos.Count == videos.Count)
+            {
+                return extras;
+            }
+
+            extras.UnionWith(extraVideos.Select(v => v.Index));
+
+            var regularDirectories = videos.Except(extraVideos).Select(v => GetDirectory(v.RelativePath)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var extraDirectories = extraVideos.Select(v => GetDirectory(v.RelativePath)).Where(d => !regularDirectories.Contains(d)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var extraNames = extraVideos.Select(v => WithoutExtension(v.RelativePath)).ToList();
+
+            // Their subtitles and other files go too, and everything in a folder that only has extras
+            foreach (var file in files.Except(videos))
+            {
+                if (extraDirectories.Contains(GetDirectory(file.RelativePath)) || extraNames.Any(name => file.RelativePath.StartsWith(name, StringComparison.OrdinalIgnoreCase)))
+                {
+                    extras.Add(file.Index);
+                }
+            }
+
+            return extras;
         }
 
         private List<int> GetEpisodeIds(Series series, string relativePath, Lazy<List<Episode>> seriesEpisodes)

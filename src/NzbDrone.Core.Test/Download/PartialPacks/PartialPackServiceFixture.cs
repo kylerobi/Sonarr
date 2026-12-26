@@ -147,6 +147,24 @@ namespace NzbDrone.Core.Test.Download.PartialPacks
             Subject.NarrowToWantedEpisodes(_remoteEpisode, null);
 
             _remoteEpisode.IsPartialPack.Should().BeFalse();
+            _remoteEpisode.SkipPackExtras.Should().BeTrue();
+        }
+
+        [Test]
+        public void should_turn_off_only_the_extras_of_a_pack_downloaded_whole()
+        {
+            _remoteEpisode.Episodes.ForEach(e => e.Monitored = true);
+            Subject.NarrowToWantedEpisodes(_remoteEpisode, null);
+
+            Mocker.GetMock<IPackFileSelector>()
+                  .Setup(s => s.FindExtraFiles(It.IsAny<Series>(), It.IsAny<List<TorrentFileSelection>>()))
+                  .Returns(new HashSet<int> { 4, 5 });
+
+            Subject.ApplyFileSelection(_downloadClient.Object, "HASH", _remoteEpisode).Should().BeTrue();
+
+            _downloadClient.Verify(c => c.SetTorrentFilesWanted("HASH", It.Is<IReadOnlyCollection<int>>(l => l.SequenceEqual(new[] { 4, 5 })), false), Times.Once());
+            _downloadClient.Verify(c => c.MarkTorrentFileSelectionApplied(It.IsAny<string>()), Times.Never());
+            _downloadClient.Verify(c => c.PauseTorrentForFileChoice(It.IsAny<string>()), Times.Never());
         }
 
         [Test]
