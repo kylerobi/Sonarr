@@ -79,6 +79,18 @@ namespace NzbDrone.Core.Test.Download.PartialPacks
         }
 
         [Test]
+        public void should_find_the_nc_extras_of_an_anime_pack()
+        {
+            var files = Files(
+                "[DB] Tokyo Ghoul re/[DB]Tokyo Ghoul re_-_01_(Dual Audio_10bit_BD1080p_x265).mkv",
+                "[DB] Tokyo Ghoul re/[DB]Tokyo Ghoul re_-_02_(Dual Audio_10bit_BD1080p_x265).mkv",
+                "[DB] Tokyo Ghoul re/Extras/[DB]Tokyo Ghoul re_-_NCED_(10bit_BD1080p_x265).mkv",
+                "[DB] Tokyo Ghoul re/Extras/[DB]Tokyo Ghoul re_-_NCOP_(10bit_BD1080p_x265).mkv");
+
+            Subject.FindExtraFiles(_series, files).Should().BeEquivalentTo(new[] { 2, 3 });
+        }
+
+        [Test]
         public void should_never_skip_every_video_as_an_extra()
         {
             var files = Files("Series OVA 1.mkv", "Series OVA 2.mkv");

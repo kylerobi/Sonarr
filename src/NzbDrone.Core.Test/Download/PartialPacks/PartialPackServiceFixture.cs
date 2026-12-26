@@ -109,6 +109,41 @@ namespace NzbDrone.Core.Test.Download.PartialPacks
         }
 
         [Test]
+        public void should_skip_extras_of_a_downloading_season_pack_once_its_file_list_is_there()
+        {
+            _files.Clear();
+
+            var tracked = new TrackedDownload
+            {
+                DownloadClient = 5,
+                State = TrackedDownloadState.Downloading,
+                DownloadItem = new DownloadClientItem { DownloadId = "HASH", Title = _remoteEpisode.Release.Title, Status = DownloadItemStatus.Downloading },
+                RemoteEpisode = _remoteEpisode
+            };
+
+            Mocker.GetMock<IProvideDownloadClient>().Setup(c => c.Get(5)).Returns(_downloadClient.Object);
+            Mocker.GetMock<IHistoryService>().Setup(h => h.FindByDownloadId("HASH"))
+                  .Returns(new List<EpisodeHistory> { new EpisodeHistory { EventType = EpisodeHistoryEventType.Grabbed } });
+            Mocker.GetMock<IPackFileSelector>()
+                  .Setup(s => s.FindExtraFiles(It.IsAny<Series>(), It.IsAny<List<TorrentFileSelection>>()))
+                  .Returns(new HashSet<int> { 4, 5 });
+
+            var refreshed = new TrackedDownloadRefreshedEvent(new List<TrackedDownload> { tracked });
+
+            // A magnet link has no file list yet
+            Subject.Handle(refreshed);
+
+            _downloadClient.Verify(c => c.SetTorrentFilesWanted(It.IsAny<string>(), It.IsAny<IReadOnlyCollection<int>>(), false), Times.Never());
+
+            _files.AddRange(Enumerable.Range(0, 6).Select(i => new TorrentFileSelection { Index = i, RelativePath = $"file{i}.mkv", Wanted = true }));
+
+            Subject.Handle(refreshed);
+            Subject.Handle(refreshed);
+
+            _downloadClient.Verify(c => c.SetTorrentFilesWanted("HASH", It.Is<IReadOnlyCollection<int>>(l => l.SequenceEqual(new[] { 4, 5 })), false), Times.Once());
+        }
+
+        [Test]
         public void should_not_narrow_when_disabled()
         {
             Mocker.GetMock<IConfigService>().SetupGet(c => c.PartialMultiSeasonPacks).Returns(false);

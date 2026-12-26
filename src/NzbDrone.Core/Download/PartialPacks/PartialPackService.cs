@@ -65,6 +65,9 @@ namespace NzbDrone.Core.Download.PartialPacks
         private readonly IPackMissingEpisodesService _packMissingEpisodes;
         private readonly Logger _logger;
 
+        // Downloads whose extras were already looked at, so a refresh doesn't do it again
+        private readonly ConcurrentDictionary<string, bool> _extrasChecked = new(StringComparer.OrdinalIgnoreCase);
+
         // Episodes already searched for separately, by download, so a refresh doesn't search for them again
         private readonly ConcurrentDictionary<string, HashSet<int>> _searchedSeparately = new(StringComparer.OrdinalIgnoreCase);
 
@@ -442,6 +445,7 @@ namespace NzbDrone.Core.Download.PartialPacks
             foreach (var trackedDownload in message.TrackedDownloads)
             {
                 WarnWhenWaitingForFileChoice(trackedDownload);
+                SkipExtrasOfDownloadingPack(trackedDownload);
 
                 if (trackedDownload.FileSelectionChecked ||
                     trackedDownload.State != TrackedDownloadState.Downloading ||
@@ -479,6 +483,72 @@ namespace NzbDrone.Core.Download.PartialPacks
                 {
                     _logger.Warn(ex, "Couldn't select the wanted files of {0}", trackedDownload.DownloadItem.Title);
                 }
+            }
+        }
+
+        // A season pack that is downloaded whole (a magnet link had no file list when it was grabbed, or it was grabbed
+        // before extras were skipped) still has its OVAs, openings and other extras turned off, once.
+        private void SkipExtrasOfDownloadingPack(TrackedDownload trackedDownload)
+        {
+            var downloadId = trackedDownload.DownloadItem?.DownloadId;
+
+            if (downloadId.IsNullOrWhiteSpace() ||
+                trackedDownload.State != TrackedDownloadState.Downloading ||
+                trackedDownload.RemoteEpisode is not { IsPartialPack: false, Series: not null, ParsedEpisodeInfo: { FullSeason: true } } remoteEpisode ||
+                !_configService.PartialMultiSeasonPacks ||
+                _extrasChecked.ContainsKey(downloadId))
+            {
+                return;
+            }
+
+            try
+            {
+                var downloadClient = _downloadClientProvider.Get(trackedDownload.DownloadClient);
+
+                if (downloadClient is not ISelectTorrentFiles fileSelector)
+                {
+                    _extrasChecked[downloadId] = true;
+
+                    return;
+                }
+
+                // Only torrents Sonarr grabbed, not ones someone added by hand
+                if (_historyService.FindByDownloadId(downloadId).All(h => h.EventType != EpisodeHistoryEventType.Grabbed))
+                {
+                    _extrasChecked[downloadId] = true;
+
+                    return;
+                }
+
+                if (fileSelector.IsWaitingForFileChoice(downloadId))
+                {
+                    return;
+                }
+
+                var files = fileSelector.GetTorrentFileSelection(downloadId);
+
+                // Magnet links only have a file list once the client has the torrent's metadata
+                if (files.Empty())
+                {
+                    return;
+                }
+
+                var extras = _packFileSelector.FindExtraFiles(remoteEpisode.Series, files)
+                                              .Where(index => files.Any(f => f.Index == index && f.Wanted))
+                                              .ToList();
+
+                if (extras.Any())
+                {
+                    fileSelector.SetTorrentFilesWanted(downloadId, extras, false);
+
+                    _logger.Info("Skipping {0} OVA, opening and extra files of {1}", extras.Count, trackedDownload.DownloadItem.Title);
+                }
+
+                _extrasChecked[downloadId] = true;
+            }
+            catch (Exception ex)
+            {
+                _logger.Debug(ex, "Couldn't skip the extras of {0}", trackedDownload.DownloadItem.Title);
             }
         }
 
