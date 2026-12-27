@@ -38,19 +38,21 @@ Everything else works as it does in Sonarr's `develop` branch (v5), which this f
 | --- | --- | --- |
 | Multi-season torrents | Only when you pick one in interactive search | Grabbed automatically |
 | What's downloaded from a season or multi-season torrent | Every file | Only the episodes you want, without OVAs and other extras |
-| The same episode in two downloads | Both finish | The other copy stops once one is imported, unless it's an upgrade |
+| The same episode in two downloads | Both finish | Once one is imported, the episode's file is unchecked in the other, unless it's an upgrade |
 | "Complete Series" titles without season numbers | Not recognized as a pack | Recognized as the whole series |
 | Automatic search for one episode | Looks for that episode | Looks for the whole season if you need more of it |
 
 ### How it handles packs
 
-- **Finds the right files.** It matches episodes by season folder, episode number, absolute number or episode title.
+- **Finds the right files.** It matches episodes by season folder, episode number, absolute number or episode title, even when the torrent's name doesn't list a season.
 - **Works on single seasons too.** If you only need part of a season, the rest of its torrent is skipped.
 - **Skips the extras.** OVAs, creditless openings and endings, and trailers are left out, even when you want every episode in the pack. A file is kept if its name gives the season and number of an episode you want.
-- **Doesn't download an episode twice.** Once an episode is imported, other torrents still downloading it stop that file, unless it would be an upgrade. The rest of the torrent carries on.
+- **Doesn't download an episode twice.** Once an episode is imported, its file is unchecked in other torrents still downloading it, unless it would be an upgrade. This covers single episodes, season packs and multi-season packs.
+- **Unchecks files, doesn't stop torrents.** The rest of the torrent keeps downloading, and what it already has keeps seeding.
+- **Survives restarts.** It checks your library again after Sonarr or qBittorrent restarts, so nothing is missed in between.
 - **Uses what you already have.** If you want more episodes later, it turns on their files in a pack that's already in qBittorrent before searching for a new release.
 - **Fills the gaps.** Episodes a pack turns out not to have are searched for separately.
-- **Asks instead of guessing.** If it can't tell which files you want, it pauses the torrent and shows a warning in the queue, rather than downloading everything.
+- **Keeps going when it isn't sure.** If it can't match every file to an episode, it unchecks only the ones that are clearly other episodes and downloads the rest.
 - **Avoids mix-ups with sequels.** Automatic searches reject a release that an indexer lists under your show's ID when its title looks like a sequel or spin-off.
 - **Looks after your ratio.** If a pack turns out to have none of the episodes you want but has already downloaded something, it's left to seed instead of being removed.
 
@@ -64,11 +66,21 @@ You'll find these in **Settings > Download Clients**, under **Multi-Season Packs
 | Multi-Season Pack Preference | How strongly to favor packs over single-season releases | Prefer Fewest Multi-Season Packs |
 | Prefer Multi-Season Packs Over Quality | Picks a pack even when another release has better quality | Off |
 | Use Multi-Season Packs Already Downloading First | Checks the packs you already have before searching | On |
-| Stop Duplicate Files That Already Started | Stops a duplicate episode even if it's partly downloaded. When off, files that already started finish | On |
+| Uncheck Duplicate Files That Already Started | Unchecks a duplicate episode even if it's partly downloaded. When off, files that already started finish | On |
 | Prefer Season Packs Over Quality | Picks a season pack even when single episodes have better quality | Off |
 | Search Whole Season For One Episode | Searches the season when you need more than one of its episodes | On |
 
 Your quality profile still decides which releases are allowed.
+
+### qBittorrent tags
+
+This fork uses these tags to keep track of torrents. Leave them in place while a torrent is downloading.
+
+| Tag | Meaning |
+| --- | --- |
+| `sonarr-selecting` | Added stopped until its files are chosen, then started. Magnet links wait for their file list first |
+| `sonarr-partial` | Only the files of the episodes you want were chosen |
+| `sonarr-choose-files` | Has none of the episodes you want. It's removed on the next check, or left to seed if it already downloaded something |
 
 There's also a **Multi-Season Pack** filter in interactive search. In **Settings > Media Management**, season packs may replace a season if they improve any of its episodes, where official Sonarr requires all of them by default.
 
