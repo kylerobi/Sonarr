@@ -86,6 +86,41 @@ namespace NzbDrone.Core.Test.Download.TrackedDownloads
             trackedDownload.RemoteEpisode.MappedSeasonNumber.Should().Be(1);
         }
 
+        [TestCase(true)]
+        [TestCase(false)]
+        public void should_know_which_episodes_a_pack_has_when_the_name_of_the_torrent_does_not_tell(bool partial)
+        {
+            const string sourceTitle = "TV.Series.S01.1080p.WEB-DL-GRP";
+            var series = new Series { Id = 5 };
+            var pack = new List<Episode> { new Episode { Id = 3 }, new Episode { Id = 4 } };
+            var grabbed = partial ? pack.Where(e => e.Id == 4).ToList() : pack;
+
+            Mocker.GetMock<IHistoryService>()
+                  .Setup(s => s.FindByDownloadId("35238"))
+                  .Returns(grabbed.Select(e => new EpisodeHistory { DownloadId = "35238", SourceTitle = sourceTitle, SeriesId = 5, EpisodeId = e.Id, EventType = EpisodeHistoryEventType.Grabbed }).ToList());
+
+            Mocker.GetMock<IParsingService>()
+                  .Setup(s => s.Map(It.IsAny<ParsedEpisodeInfo>(), 5, It.IsAny<IEnumerable<int>>()))
+                  .Returns<ParsedEpisodeInfo, int, IEnumerable<int>>((info, _, ids) => new RemoteEpisode { Series = series, ParsedEpisodeInfo = info, Episodes = pack.Where(e => ids.Contains(e.Id)).ToList() });
+
+            Mocker.GetMock<IParsingService>()
+                  .Setup(s => s.Map(It.IsAny<ParsedEpisodeInfo>(), series))
+                  .Returns<ParsedEpisodeInfo, Series>((info, _) => new RemoteEpisode { Series = series, ParsedEpisodeInfo = info, Episodes = pack });
+
+            var client = new DownloadClientDefinition { Id = 1, Protocol = DownloadProtocol.Torrent };
+            var item = new DownloadClientItem
+            {
+                Title = "[Raws] TV Series (BD 1920x1080 x265 10bit FLAC)",
+                DownloadId = "35238",
+                DownloadClientInfo = new DownloadClientItemClientInfo { Protocol = client.Protocol, Id = client.Id, Name = client.Name }
+            };
+
+            var trackedDownload = Subject.TrackDownload(client, item);
+
+            trackedDownload.RemoteEpisode.IsPartialPack.Should().Be(partial);
+            trackedDownload.RemoteEpisode.Episodes.Select(e => e.Id).Should().BeEquivalentTo(grabbed.Select(e => e.Id));
+        }
+
         [TestCase("TV.Series.S01.1080p.WEB-DL-GRP", 1)]
         [TestCase("TV.Series.S01-S02.1080p.WEB-DL-GRP", 1, 2)]
         public void should_keep_a_pack_partial_when_only_some_of_its_episodes_were_grabbed(string title, params int[] seasons)

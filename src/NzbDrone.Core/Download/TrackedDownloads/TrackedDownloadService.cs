@@ -254,6 +254,21 @@ namespace NzbDrone.Core.Download.TrackedDownloads
                                                 .Select(h => h.EpisodeId)
                                                 .ToHashSet();
 
+            // When the torrent's name says nothing usable, the episodes come from the history: only the grabbed ones, which
+            // looks like the whole pack was grabbed. The release's title tells which episodes the pack has.
+            if (remoteEpisode.Series != null && remoteEpisode.Episodes.All(e => grabbedEpisodeIds.Contains(e.Id)))
+            {
+                var packEpisodes = _parsingService.Map(remoteEpisode.ParsedEpisodeInfo, remoteEpisode.Series)?.Episodes ?? new List<Episode>();
+                var notGrabbed = packEpisodes.Where(e => !grabbedEpisodeIds.Contains(e.Id)).ToList();
+
+                if (notGrabbed.Any())
+                {
+                    remoteEpisode.PackEpisodes = remoteEpisode.Episodes.Concat(notGrabbed).ToList();
+
+                    return;
+                }
+            }
+
             var grabbedEpisodes = remoteEpisode.Episodes.Where(e => grabbedEpisodeIds.Contains(e.Id)).ToList();
 
             // The torrent's name can list other seasons than the release it was grabbed as ("Complete Series" named
