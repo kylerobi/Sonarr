@@ -7,6 +7,7 @@ using NzbDrone.Common.Extensions;
 using NzbDrone.Core.CustomFormats;
 using NzbDrone.Core.Download.Aggregation;
 using NzbDrone.Core.Download.History;
+using NzbDrone.Core.Download.PartialPacks;
 using NzbDrone.Core.History;
 using NzbDrone.Core.Messaging.Events;
 using NzbDrone.Core.Parser;
@@ -145,18 +146,20 @@ namespace NzbDrone.Core.Download.TrackedDownloads
                 {
                     var firstHistoryItem = historyItems.First();
                     var grabbedEvent = historyItems.FirstOrDefault(v => v.EventType == EpisodeHistoryEventType.Grabbed);
+                    var sourceTitle = (grabbedEvent ?? firstHistoryItem).SourceTitle;
 
                     trackedDownload.Indexer = grabbedEvent?.Data?.GetValueOrDefault("indexer");
                     trackedDownload.Added = grabbedEvent?.Date;
 
                     if (parsedEpisodeInfo == null ||
                         trackedDownload.RemoteEpisode?.Series == null ||
-                        trackedDownload.RemoteEpisode.Episodes.Empty())
+                        trackedDownload.RemoteEpisode.Episodes.Empty() ||
+                        HidesGrabbedPack(trackedDownload.RemoteEpisode, historyItems))
                     {
                         // Try parsing the original source title and if that fails, try parsing it as a special
                         // TODO: Pass the TVDB ID and TVRage IDs in as well so we have a better chance for finding the item
-                        parsedEpisodeInfo = Parser.Parser.ParseTitle(firstHistoryItem.SourceTitle) ??
-                                            _parsingService.ParseSpecialEpisodeTitle(parsedEpisodeInfo, firstHistoryItem.SourceTitle, 0, 0, null, 0);
+                        parsedEpisodeInfo = Parser.Parser.ParseTitle(sourceTitle) ??
+                                            _parsingService.ParseSpecialEpisodeTitle(parsedEpisodeInfo, sourceTitle, 0, 0, null, 0);
 
                         if (parsedEpisodeInfo != null)
                         {
@@ -245,7 +248,7 @@ namespace NzbDrone.Core.Download.TrackedDownloads
         private void RestorePartialPack(RemoteEpisode remoteEpisode, List<EpisodeHistory> historyItems)
         {
             // Only part of a season or multi-season pack may have been grabbed, the rest of it isn't downloaded or imported
-            if (remoteEpisode?.ParsedEpisodeInfo is not { FullSeason: true } || remoteEpisode.Episodes.Empty())
+            if (remoteEpisode?.ParsedEpisodeInfo == null || remoteEpisode.Episodes.Empty())
             {
                 return;
             }
@@ -253,6 +256,13 @@ namespace NzbDrone.Core.Download.TrackedDownloads
             var grabbedEpisodeIds = historyItems.Where(h => h.EventType == EpisodeHistoryEventType.Grabbed)
                                                 .Select(h => h.EpisodeId)
                                                 .ToHashSet();
+
+            if (!remoteEpisode.ParsedEpisodeInfo.FullSeason)
+            {
+                RestorePackNamedByEpisodes(remoteEpisode, grabbedEpisodeIds);
+
+                return;
+            }
 
             // When the torrent's name says nothing usable, the episodes come from the history: only the grabbed ones, which
             // looks like the whole pack was grabbed. The release's title tells which episodes the pack has.
@@ -287,6 +297,44 @@ namespace NzbDrone.Core.Download.TrackedDownloads
                 return;
             }
 
+            if (grabbedEpisodes.Any() && grabbedEpisodes.Count < remoteEpisode.Episodes.Count)
+            {
+                remoteEpisode.PackEpisodes = remoteEpisode.Episodes;
+                remoteEpisode.Episodes = grabbedEpisodes;
+            }
+        }
+
+        // A pack whose own name looks like one of its episodes ("Show - 001-1000" reads as episode 1), or numbers them differently
+        private static bool HidesGrabbedPack(RemoteEpisode remoteEpisode, List<EpisodeHistory> historyItems)
+        {
+            if (remoteEpisode.ParsedEpisodeInfo.FullSeason)
+            {
+                return false;
+            }
+
+            var grabs = historyItems.Where(h => h.EventType == EpisodeHistoryEventType.Grabbed).ToList();
+
+            if (grabs.Empty() || Parser.Parser.ParseTitle(grabs.First().SourceTitle) is not { FullSeason: true })
+            {
+                return false;
+            }
+
+            var episodeIds = remoteEpisode.Episodes.Select(e => e.Id).ToHashSet();
+
+            return grabs.Any(h => !episodeIds.Contains(h.EpisodeId));
+        }
+
+        // The torrent can be named "Show - 080 ~ 500" while it was grabbed as "Show S01 - 080 ~ 500", for a few of its episodes
+        private void RestorePackNamedByEpisodes(RemoteEpisode remoteEpisode, HashSet<int> grabbedEpisodeIds)
+        {
+            if (remoteEpisode.Series == null || !remoteEpisode.ParsedEpisodeInfo.IsEpisodeRangePack())
+            {
+                return;
+            }
+
+            var grabbedEpisodes = remoteEpisode.Episodes.Where(e => grabbedEpisodeIds.Contains(e.Id)).ToList();
+
+            // Without a grabbed episode in its name, the name is numbered differently and says nothing about the files
             if (grabbedEpisodes.Any() && grabbedEpisodes.Count < remoteEpisode.Episodes.Count)
             {
                 remoteEpisode.PackEpisodes = remoteEpisode.Episodes;

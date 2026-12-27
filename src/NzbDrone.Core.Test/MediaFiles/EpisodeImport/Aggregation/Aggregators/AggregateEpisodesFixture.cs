@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using FizzWare.NBuilder;
 using Moq;
@@ -45,6 +46,27 @@ namespace NzbDrone.Core.Test.MediaFiles.EpisodeImport.Aggregation.Aggregators
                                    FileEpisodeInfo = fileEpisodeInfo,
                                    FolderEpisodeInfo = folderEpisodeInfo,
                                    Path = @"C:\Test\Unsorted TV\Series.Title.S01\Series.Title.S01E01.mkv".AsOsAgnostic(),
+                                   Series = _series
+                               };
+
+            Subject.Aggregate(localEpisode, null);
+
+            Mocker.GetMock<IParsingService>()
+                  .Verify(v => v.GetEpisodes(fileEpisodeInfo, _series, localEpisode.SceneSource, null), Times.Once());
+        }
+
+        [TestCase("[Group] Series Title - 01 ~ 12 [1080p]", "[Group] Series Title - 05 [1080p]")]
+        [TestCase("Series.Title.S01E01-E12.1080p.WEB", "Series Title 1x05")]
+        public void should_use_the_only_file_of_a_pack_named_after_its_episodes(string packName, string fileName)
+        {
+            var fileEpisodeInfo = Parser.Parser.ParseTitle(fileName);
+            var packEpisodeInfo = Parser.Parser.ParseTitle(packName);
+            var localEpisode = new LocalEpisode
+                               {
+                                   FileEpisodeInfo = fileEpisodeInfo,
+                                   FolderEpisodeInfo = packEpisodeInfo,
+                                   DownloadClientEpisodeInfo = packEpisodeInfo,
+                                   Path = Path.Combine(@"C:\Test\Unsorted TV".AsOsAgnostic(), packName, fileName + ".mkv"),
                                    Series = _series
                                };
 

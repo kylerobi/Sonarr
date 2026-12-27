@@ -61,6 +61,13 @@ namespace NzbDrone.Core.MediaFiles.EpisodeImport.Specifications
                 return ImportSpecDecision.Accept();
             }
 
+            // The name of a pack can read as one of its episodes ("Show - 001-1000"), what was grabbed is more certain
+            if (fileEpisodes.Any() && localEpisode.Release?.EpisodeIds is { Count: > 1 } grabbed && fileEpisodes.All(e => grabbed.Contains(e.Id)))
+            {
+                _logger.Debug("The episodes in the file were grabbed, skipping check");
+                return ImportSpecDecision.Accept();
+            }
+
             var unexpected = fileEpisodes.Where(e => folderEpisodes.All(o => o.Id != e.Id)).ToList();
 
             if (unexpected.Any())

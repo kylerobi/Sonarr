@@ -1,5 +1,6 @@
 using System.IO;
 using NzbDrone.Common.Extensions;
+using NzbDrone.Core.Download.PartialPacks;
 using NzbDrone.Core.Parser;
 using NzbDrone.Core.Parser.Model;
 
@@ -12,7 +13,7 @@ namespace NzbDrone.Core.MediaFiles.EpisodeImport
             var otherVideoFiles = localEpisode.OtherVideoFiles;
             var downloadClientInfo = localEpisode.DownloadClientEpisodeInfo;
 
-            if (!otherVideoFiles && downloadClientInfo != null && !downloadClientInfo.FullSeason)
+            if (!otherVideoFiles && downloadClientInfo != null && !downloadClientInfo.FullSeason && !downloadClientInfo.IsEpisodeRangePack())
             {
                 return FileExtensions.RemoveFileExtension(downloadClientInfo.ReleaseTitle);
             }
@@ -28,6 +29,7 @@ namespace NzbDrone.Core.MediaFiles.EpisodeImport
 
             if (!otherVideoFiles &&
                 localEpisode.FolderEpisodeInfo?.FullSeason == false &&
+                !localEpisode.FolderEpisodeInfo.IsEpisodeRangePack() &&
                 folderTitle.IsNotNullOrWhiteSpace() &&
                 SceneChecker.IsSceneTitle(folderTitle))
             {

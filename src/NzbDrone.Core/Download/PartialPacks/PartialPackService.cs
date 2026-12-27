@@ -116,7 +116,8 @@ namespace NzbDrone.Core.Download.PartialPacks
             if (!_configService.PartialMultiSeasonPacks ||
                 remoteEpisode.IsPartialPack ||
                 remoteEpisode.Release?.DownloadProtocol != DownloadProtocol.Torrent ||
-                remoteEpisode.ParsedEpisodeInfo is not { FullSeason: true } ||
+                remoteEpisode.ParsedEpisodeInfo == null ||
+                !(remoteEpisode.ParsedEpisodeInfo.FullSeason || remoteEpisode.ParsedEpisodeInfo.IsEpisodeRangePack()) ||
                 remoteEpisode.Series == null ||
                 remoteEpisode.Episodes.Empty())
             {
@@ -154,7 +155,7 @@ namespace NzbDrone.Core.Download.PartialPacks
                 return;
             }
 
-            _logger.Debug("Multi-season release {0} has {1} episodes, {2} of them are wanted", remoteEpisode.Release.Title, remoteEpisode.Episodes.Count, wanted.Count);
+            _logger.Debug("Release {0} has {1} episodes, {2} of them are wanted", remoteEpisode.Release.Title, remoteEpisode.Episodes.Count, wanted.Count);
 
             remoteEpisode.PackEpisodes = remoteEpisode.Episodes;
             remoteEpisode.Episodes = wanted;

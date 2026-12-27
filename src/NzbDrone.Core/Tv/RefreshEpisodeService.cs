@@ -3,7 +3,10 @@ using System.Collections.Generic;
 using System.Linq;
 using NLog;
 using NzbDrone.Common.Extensions;
+using NzbDrone.Core.MediaFiles.Commands;
+using NzbDrone.Core.Messaging.Commands;
 using NzbDrone.Core.Messaging.Events;
+using NzbDrone.Core.Organizer;
 using NzbDrone.Core.Tv.Events;
 
 namespace NzbDrone.Core.Tv
@@ -16,12 +19,23 @@ namespace NzbDrone.Core.Tv
     public class RefreshEpisodeService : IRefreshEpisodeService
     {
         private readonly IEpisodeService _episodeService;
+        private readonly IRenumberedEpisodeService _renumberedEpisodeService;
+        private readonly INamingConfigService _namingConfigService;
+        private readonly IManageCommandQueue _commandQueueManager;
         private readonly IEventAggregator _eventAggregator;
         private readonly Logger _logger;
 
-        public RefreshEpisodeService(IEpisodeService episodeService, IEventAggregator eventAggregator, Logger logger)
+        public RefreshEpisodeService(IEpisodeService episodeService,
+                                     IRenumberedEpisodeService renumberedEpisodeService,
+                                     INamingConfigService namingConfigService,
+                                     IManageCommandQueue commandQueueManager,
+                                     IEventAggregator eventAggregator,
+                                     Logger logger)
         {
             _episodeService = episodeService;
+            _renumberedEpisodeService = renumberedEpisodeService;
+            _namingConfigService = namingConfigService;
+            _commandQueueManager = commandQueueManager;
             _eventAggregator = eventAggregator;
             _logger = logger;
         }
@@ -48,6 +62,8 @@ namespace NzbDrone.Core.Tv
             var orderedEpisodes = OrderEpisodes(series, dupeFreeRemoteEpisodes).ToList();
             var episodesPerSeason = orderedEpisodes.GroupBy(s => s.SeasonNumber).ToDictionary(g => g.Key, g => g.Count());
             var latestSeason = seasons.MaxBy(s => s.SeasonNumber);
+            var renumberedFiles = _renumberedEpisodeService.GetFiles(series, existingEpisodes, orderedEpisodes) ?? new Dictionary<(int SeasonNumber, int EpisodeNumber), int>();
+            var movedFileIds = new HashSet<int>();
 
             foreach (var episode in orderedEpisodes)
             {
@@ -73,6 +89,17 @@ namespace NzbDrone.Core.Tv
                         episodeToUpdate = new Episode();
                         episodeToUpdate.Monitored = GetMonitoredStatus(episode, seasons, series);
                         newList.Add(episodeToUpdate);
+                    }
+
+                    if (renumberedFiles.TryGetValue((episode.SeasonNumber, episode.EpisodeNumber), out var fileId) && episodeToUpdate.EpisodeFileId != fileId)
+                    {
+                        episodeToUpdate.EpisodeFileId = fileId;
+                        episodeToUpdate.EpisodeFile = null;
+
+                        if (fileId > 0)
+                        {
+                            movedFileIds.Add(fileId);
+                        }
                     }
 
                     episodeToUpdate.SeriesId = series.Id;
@@ -129,6 +156,12 @@ namespace NzbDrone.Core.Tv
             _episodeService.InsertMany(newList);
 
             _eventAggregator.PublishEvent(new EpisodeInfoRefreshedEvent(series, newList, updateList, existingEpisodes));
+
+            // The names on disk still have the old episode numbers
+            if (movedFileIds.Any() && _namingConfigService.GetConfig().RenameEpisodes)
+            {
+                _commandQueueManager.Push(new RenameFilesCommand(series.Id, movedFileIds.ToList()));
+            }
 
             if (failCount != 0)
             {

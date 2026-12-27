@@ -98,6 +98,17 @@ namespace NzbDrone.Core.Test.Download.PartialPacks
             _remoteEpisode.PackEpisodes.Should().HaveCount(6);
         }
 
+        [TestCase(6, true)]
+        [TestCase(2, false)]
+        public void should_narrow_a_pack_named_after_its_episodes_but_not_a_double_episode(int episodesInName, bool partial)
+        {
+            _remoteEpisode.ParsedEpisodeInfo = new ParsedEpisodeInfo { AbsoluteEpisodeNumbers = Enumerable.Range(1, episodesInName).ToArray() };
+
+            Subject.NarrowToWantedEpisodes(_remoteEpisode, null);
+
+            _remoteEpisode.IsPartialPack.Should().Be(partial);
+        }
+
         [Test]
         public void should_include_unmonitored_episodes_that_were_searched_for()
         {

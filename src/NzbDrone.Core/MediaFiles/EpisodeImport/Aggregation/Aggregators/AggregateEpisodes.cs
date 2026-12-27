@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using System.IO;
 using NzbDrone.Common.Extensions;
 using NzbDrone.Core.Download;
+using NzbDrone.Core.Download.PartialPacks;
 using NzbDrone.Core.Parser;
 using NzbDrone.Core.Parser.Model;
 using NzbDrone.Core.Tv;
@@ -99,6 +100,12 @@ namespace NzbDrone.Core.MediaFiles.EpisodeImport.Aggregation.Aggregators
             if (fileEpisodeInfo == null)
             {
                 return true;
+            }
+
+            // The only file that was chosen from a pack isn't every episode of that pack
+            if (otherEpisodeInfo.IsEpisodeRangePack() && !fileEpisodeInfo.IsEpisodeRangePack())
+            {
+                return false;
             }
 
             // When the files episode info is not absolute prefer it over a parsed episode info that is absolute

@@ -5,6 +5,7 @@ using FizzWare.NBuilder;
 using FluentAssertions;
 using Moq;
 using NUnit.Framework;
+using NzbDrone.Core.History;
 using NzbDrone.Core.MediaFiles.EpisodeImport.Specifications;
 using NzbDrone.Core.Parser;
 using NzbDrone.Core.Parser.Model;
@@ -143,6 +144,18 @@ namespace NzbDrone.Core.Test.MediaFiles.EpisodeImport.Specifications
             GivenEpisodes(_localEpisode.FolderEpisodeInfo, _localEpisode.FolderEpisodeInfo.EpisodeNumbers);
 
             Subject.IsSatisfiedBy(_localEpisode, null).Accepted.Should().BeFalse();
+        }
+
+        [TestCase(new[] { 14, 15 }, true)]
+        [TestCase(new[] { 14, 16 }, false)]
+        public void should_trust_what_was_grabbed_over_the_folder_name_of_a_pack(int[] grabbedEpisodeIds, bool accepted)
+        {
+            GivenEpisodes(_localEpisode.FileEpisodeInfo, new[] { 5 });
+            GivenEpisodes(_localEpisode.FolderEpisodeInfo, new[] { 1 });
+
+            _localEpisode.Release = new GrabbedReleaseInfo(grabbedEpisodeIds.Select(id => new EpisodeHistory { EpisodeId = id }).ToList());
+
+            Subject.IsSatisfiedBy(_localEpisode, null).Accepted.Should().Be(accepted);
         }
 
         [Test]

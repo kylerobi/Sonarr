@@ -40,5 +40,6 @@ public enum ImportRejectionReason
     NotCustomFormatUpgradeAfterRename,
     MultiSeason,
     MultipleSeries,
-    NotDownloaded
+    NotDownloaded,
+    WrongEpisode
 }
