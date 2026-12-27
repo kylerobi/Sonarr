@@ -6,6 +6,7 @@ using NLog;
 using NzbDrone.Common.Disk;
 using NzbDrone.Core.Configuration;
 using NzbDrone.Core.Download;
+using NzbDrone.Core.Download.PartialPacks;
 using NzbDrone.Core.Extras.Files;
 using NzbDrone.Core.MediaCover;
 using NzbDrone.Core.MediaFiles;
@@ -33,6 +34,7 @@ namespace NzbDrone.Core.Extras
         private readonly IEpisodeService _episodeService;
         private readonly IDiskProvider _diskProvider;
         private readonly IConfigService _configService;
+        private readonly INotDownloadedFileService _notDownloadedFileService;
         private readonly List<IManageExtraFiles> _extraFileManagers;
         private readonly Dictionary<int, Series> _seriesWithImportedFiles;
 
@@ -40,6 +42,7 @@ namespace NzbDrone.Core.Extras
                             IEpisodeService episodeService,
                             IDiskProvider diskProvider,
                             IConfigService configService,
+                            INotDownloadedFileService notDownloadedFileService,
                             IEnumerable<IManageExtraFiles> extraFileManagers,
                             Logger logger)
         {
@@ -47,6 +50,7 @@ namespace NzbDrone.Core.Extras
             _episodeService = episodeService;
             _diskProvider = diskProvider;
             _configService = configService;
+            _notDownloadedFileService = notDownloadedFileService;
             _extraFileManagers = extraFileManagers.OrderBy(e => e.Order).ToList();
             _seriesWithImportedFiles = new Dictionary<int, Series>();
         }
@@ -94,6 +98,15 @@ namespace NzbDrone.Core.Extras
                         break;
                     }
                 }
+            }
+
+            var notDownloaded = _notDownloadedFileService.Find(localEpisode.DownloadItem, managedFiles.SelectMany(f => f))
+                                                         .Select(f => f.Path)
+                                                         .ToHashSet();
+
+            foreach (var managed in managedFiles)
+            {
+                managed.RemoveAll(notDownloaded.Contains);
             }
 
             for (var i = 0; i < _extraFileManagers.Count; i++)

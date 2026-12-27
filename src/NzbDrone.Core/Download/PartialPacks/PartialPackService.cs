@@ -465,6 +465,11 @@ namespace NzbDrone.Core.Download.PartialPacks
                 StartTorrentLeftWaiting(trackedDownload);
                 SkipExtrasOfDownloadingPack(trackedDownload);
 
+                if (trackedDownload.State == TrackedDownloadState.ImportPending)
+                {
+                    FollowChosenFilesBeforeImport(trackedDownload);
+                }
+
                 if (trackedDownload.FileSelectionChecked ||
                     trackedDownload.State != TrackedDownloadState.Downloading ||
                     trackedDownload.RemoteEpisode is not { IsPartialPack: true })
@@ -636,6 +641,63 @@ namespace NzbDrone.Core.Download.PartialPacks
             catch (Exception ex)
             {
                 _logger.Debug(ex, "Couldn't skip the extras of {0}", trackedDownload.DownloadItem.Title);
+            }
+        }
+
+        // A pack that finished while Sonarr wasn't looking still expects the episodes of files that were turned off
+        // meanwhile. Those aren't imported, so it would wait for them forever.
+        private void FollowChosenFilesBeforeImport(TrackedDownload trackedDownload)
+        {
+            if (trackedDownload.RemoteEpisode is not { Series: not null } remoteEpisode)
+            {
+                return;
+            }
+
+            try
+            {
+                if (_downloadClientProvider.Get(trackedDownload.DownloadClient) is not ISelectTorrentFiles fileSelector)
+                {
+                    return;
+                }
+
+                if (remoteEpisode.IsPartialPack)
+                {
+                    FollowChosenFiles(trackedDownload, fileSelector);
+                }
+                else if (remoteEpisode.Episodes.Count > 1)
+                {
+                    LeaveOutTurnedOffEpisodes(trackedDownload, fileSelector);
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.Debug(ex, "Couldn't check the chosen files of {0}", trackedDownload.DownloadItem.Title);
+            }
+        }
+
+        // A pack that was downloaded whole, except for files that were turned off later: usually episodes that were imported
+        // from another download first. An episode the pack doesn't have at all is still expected, so it's reported.
+        private void LeaveOutTurnedOffEpisodes(TrackedDownload trackedDownload, ISelectTorrentFiles fileSelector)
+        {
+            var remoteEpisode = trackedDownload.RemoteEpisode;
+            var files = fileSelector.GetTorrentFileSelection(trackedDownload.DownloadItem.DownloadId);
+            var chosen = files.Where(f => f.Wanted).ToList();
+
+            if (chosen.Empty() || chosen.Count == files.Count)
+            {
+                return;
+            }
+
+            var episodeIds = remoteEpisode.Episodes.Select(e => e.Id).ToList();
+            var turnedOff = _packFileSelector.Select(remoteEpisode.Series, episodeIds, files).CoveredEpisodeIds
+                                             .Except(_packFileSelector.Select(remoteEpisode.Series, episodeIds, chosen).CoveredEpisodeIds)
+                                             .ToHashSet();
+
+            var remaining = remoteEpisode.Episodes.Where(e => !turnedOff.Contains(e.Id)).ToList();
+
+            if (remaining.Any())
+            {
+                remoteEpisode.Episodes = remaining;
             }
         }
 

@@ -444,6 +444,23 @@ namespace NzbDrone.Core.Download.Clients.QBittorrent
                         .ToList();
         }
 
+        public List<string> FindDownloadIds(IReadOnlyCollection<string> paths)
+        {
+            var localPaths = paths.Select(p => new OsPath(p)).ToList();
+
+            return Proxy.GetAllTorrents(Settings)
+                        .Where(t =>
+                        {
+                            // content_path arrived in API 2.6.1
+                            var contentPath = t.ContentPath.IsNotNullOrWhiteSpace() ? new OsPath(t.ContentPath) : new OsPath(t.SavePath) + t.Name;
+                            var localContentPath = _remotePathMappingService.RemapRemoteToLocal(Settings.Host, contentPath);
+
+                            return localPaths.Any(p => localContentPath.Equals(p, true) || localContentPath.Contains(p));
+                        })
+                        .Select(t => t.Hash.ToUpper())
+                        .ToList();
+        }
+
         public void SetTorrentFilesWanted(string downloadId, IReadOnlyCollection<int> fileIndexes, bool wanted)
         {
             if (fileIndexes.Count == 0)

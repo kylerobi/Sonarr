@@ -466,6 +466,29 @@ namespace NzbDrone.Core.Test.Download.DownloadClientTests.QBittorrentTests
             result.OutputPath.FullPath.Should().Be(Path.Combine(torrent.SavePath, "Droned.S01.12"));
         }
 
+        [Test]
+        public void should_find_unfinished_torrents_by_path()
+        {
+            var savePath = @"C:\Torrents".AsOsAgnostic();
+
+            QBittorrentTorrent Torrent(string hash, string name) => new QBittorrentTorrent
+            {
+                Hash = hash,
+                Name = name,
+                State = "downloading",
+                SavePath = savePath,
+                ContentPath = Path.Combine(savePath, name)
+            };
+
+            Mocker.GetMock<IQBittorrentProxy>()
+                  .Setup(s => s.GetAllTorrents(It.IsAny<QBittorrentSettings>()))
+                  .Returns(new List<QBittorrentTorrent> { Torrent("pack", "Droned.S01"), Torrent("other", "Droned.S01E01"), Torrent("file", "Droned.S02E01.mkv") });
+
+            Subject.FindDownloadIds(new[] { Path.Combine(savePath, "Droned.S01", "Droned.S01E01.mkv") }).Should().Equal("PACK");
+            Subject.FindDownloadIds(new[] { Path.Combine(savePath, "Droned.S02E01.mkv") }).Should().Equal("FILE");
+            Subject.FindDownloadIds(new[] { Path.Combine(savePath, "Droned.S03E01.mkv") }).Should().BeEmpty();
+        }
+
         [TestCase("pausedUP")]
         [TestCase("stoppedUP")]
         public void api_261_should_use_content_path(string state)

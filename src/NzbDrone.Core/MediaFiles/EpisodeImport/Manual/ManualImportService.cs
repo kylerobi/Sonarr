@@ -8,6 +8,7 @@ using NzbDrone.Common.Extensions;
 using NzbDrone.Common.Instrumentation.Extensions;
 using NzbDrone.Core.CustomFormats;
 using NzbDrone.Core.Download;
+using NzbDrone.Core.Download.PartialPacks;
 using NzbDrone.Core.Download.TrackedDownloads;
 using NzbDrone.Core.Languages;
 using NzbDrone.Core.MediaFiles.EpisodeImport.Aggregation;
@@ -42,6 +43,7 @@ namespace NzbDrone.Core.MediaFiles.EpisodeImport.Manual
         private readonly IMediaFileService _mediaFileService;
         private readonly ICustomFormatCalculationService _formatCalculator;
         private readonly ILocalEpisodeCustomFormatCalculationService _localEpisodeFormatCalculator;
+        private readonly INotDownloadedFileService _notDownloadedFileService;
         private readonly IEventAggregator _eventAggregator;
         private readonly Logger _logger;
 
@@ -58,6 +60,7 @@ namespace NzbDrone.Core.MediaFiles.EpisodeImport.Manual
                                    IMediaFileService mediaFileService,
                                    ILocalEpisodeCustomFormatCalculationService localEpisodeFormatCalculator,
                                    ICustomFormatCalculationService formatCalculator,
+                                   INotDownloadedFileService notDownloadedFileService,
                                    IEventAggregator eventAggregator,
                                    Logger logger)
         {
@@ -74,6 +77,7 @@ namespace NzbDrone.Core.MediaFiles.EpisodeImport.Manual
             _mediaFileService = mediaFileService;
             _localEpisodeFormatCalculator = localEpisodeFormatCalculator;
             _formatCalculator = formatCalculator;
+            _notDownloadedFileService = notDownloadedFileService;
             _eventAggregator = eventAggregator;
             _logger = logger;
         }
@@ -198,9 +202,15 @@ namespace NzbDrone.Core.MediaFiles.EpisodeImport.Manual
                 var decision = _importDecisionMaker.GetDecision(localEpisode, downloadClientItem);
 
                 // The user picked the episodes, so the season no longer has to come from the file name
-                var rejections = decision.Rejections.Where(r => r.Reason != ImportRejectionReason.MultiSeason).ToArray();
+                var rejections = decision.Rejections.Where(r => r.Reason != ImportRejectionReason.MultiSeason).ToList();
 
-                return MapItem(new ImportDecision(localEpisode, rejections), rootFolder, downloadId, null);
+                if (!localEpisode.ExistingFile)
+                {
+                    rejections.AddRange(_notDownloadedFileService.Find(downloadClientItem, new[] { path })
+                                                                 .Select(f => new ImportRejection(ImportRejectionReason.NotDownloaded, f.Message)));
+                }
+
+                return MapItem(new ImportDecision(localEpisode, rejections.ToArray()), rootFolder, downloadId, null);
             }
 
             // This case will happen if the user selected a season, but didn't select the episodes in the season then changed the language or quality.
@@ -570,7 +580,19 @@ namespace NzbDrone.Core.MediaFiles.EpisodeImport.Manual
 
                 // TODO: Cleanup non-tracked downloads
 
-                var importDecision = new ImportDecision(localEpisode);
+                // Choosing the file by hand doesn't make up for the part of it that isn't there
+                var incomplete = existingFile
+                    ? null
+                    : _notDownloadedFileService.Find(trackedDownload?.DownloadItem, new[] { file.Path }).FirstOrDefault(f => f.Incomplete);
+
+                if (incomplete != null)
+                {
+                    _logger.Warn("Not importing {0}: {1}", file.Path, incomplete.Message);
+                }
+
+                var importDecision = incomplete == null
+                    ? new ImportDecision(localEpisode)
+                    : new ImportDecision(localEpisode, new ImportRejection(ImportRejectionReason.NotDownloaded, incomplete.Message));
 
                 if (trackedDownload == null)
                 {

@@ -440,6 +440,52 @@ namespace NzbDrone.Core.Test.Download.PartialPacks
         }
 
         [Test]
+        public void should_not_expect_episodes_of_skipped_files_from_a_finished_pack()
+        {
+            var trackedDownload = GivenTrackedPack(4, 5);
+            trackedDownload.State = TrackedDownloadState.ImportPending;
+
+            Subject.Handle(new TrackedDownloadRefreshedEvent(new List<TrackedDownload> { trackedDownload }));
+
+            trackedDownload.RemoteEpisode.Episodes.Select(e => e.Id).Should().BeEquivalentTo(new[] { 4, 5 });
+        }
+
+        [TestCase(false, 6)]
+        [TestCase(true, 5)]
+        public void should_only_leave_out_turned_off_episodes_of_a_pack_that_was_downloaded_whole(bool turnedOff, int expected)
+        {
+            // Episode 6 isn't in the pack, episode 1 can be turned off
+            _files.RemoveAt(5);
+            _files[0].Wanted = !turnedOff;
+
+            Mocker.GetMock<IPackFileSelector>()
+                  .Setup(s => s.Select(It.IsAny<Series>(), It.IsAny<IReadOnlyCollection<int>>(), It.IsAny<List<TorrentFileSelection>>()))
+                  .Returns<Series, IReadOnlyCollection<int>, List<TorrentFileSelection>>((_, _, files) =>
+                  {
+                      var result = new PackFileSelectionResult { Matched = true };
+                      result.CoveredEpisodeIds.UnionWith(files.Select(f => f.Index + 1));
+
+                      return result;
+                  });
+
+            Mocker.GetMock<IProvideDownloadClient>().Setup(c => c.Get(5)).Returns(_downloadClient.Object);
+
+            var trackedDownload = new TrackedDownload
+            {
+                DownloadClient = 5,
+                State = TrackedDownloadState.ImportPending,
+                DownloadItem = new DownloadClientItem { DownloadId = "HASH", Title = _remoteEpisode.Release.Title, Status = DownloadItemStatus.Completed },
+                RemoteEpisode = _remoteEpisode
+            };
+
+            Subject.Handle(new TrackedDownloadRefreshedEvent(new List<TrackedDownload> { trackedDownload }));
+
+            _remoteEpisode.Episodes.Should().HaveCount(expected);
+            _remoteEpisode.Episodes.Should().Contain(e => e.Id == 6);
+            _remoteEpisode.IsPartialPack.Should().BeFalse();
+        }
+
+        [Test]
         public void should_search_for_missing_episodes_only_once_across_refreshes()
         {
             var trackedDownload = GivenTrackedPack(4, 5);

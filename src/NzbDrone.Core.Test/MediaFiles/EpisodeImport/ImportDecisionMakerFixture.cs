@@ -5,6 +5,7 @@ using FluentAssertions;
 using Moq;
 using NUnit.Framework;
 using NzbDrone.Core.Download;
+using NzbDrone.Core.Download.PartialPacks;
 using NzbDrone.Core.Languages;
 using NzbDrone.Core.MediaFiles;
 using NzbDrone.Core.MediaFiles.EpisodeImport;
@@ -111,6 +112,38 @@ namespace NzbDrone.Core.Test.MediaFiles.EpisodeImport
             _pass1.Verify(c => c.IsSatisfiedBy(It.IsAny<LocalEpisode>(), downloadClientItem), Times.Once());
             _pass2.Verify(c => c.IsSatisfiedBy(It.IsAny<LocalEpisode>(), downloadClientItem), Times.Once());
             _pass3.Verify(c => c.IsSatisfiedBy(It.IsAny<LocalEpisode>(), downloadClientItem), Times.Once());
+        }
+
+        [Test]
+        public void should_reject_file_that_is_not_downloaded_next_to_a_finished_one()
+        {
+            var skipped = @"C:\Test\Unsorted\The.Office.S03E116.DVDRip.avi".AsOsAgnostic();
+            var downloadClientItem = Builder<DownloadClientItem>.CreateNew().Build();
+
+            GivenAugmentationSuccess();
+            GivenSpecifications(_pass1);
+            GivenVideoFiles(_videoFiles.Append(skipped));
+
+            Mocker.GetMock<INotDownloadedFileService>()
+                  .Setup(s => s.Find(downloadClientItem, It.IsAny<IEnumerable<string>>()))
+                  .Returns(new[] { new NotDownloadedFile { Path = skipped, Message = "3%", Incomplete = true } });
+
+            var result = Subject.GetImportDecisions(_videoFiles, _series, downloadClientItem, null, null, true);
+
+            result.Single(d => d.Approved).LocalEpisode.Path.Should().NotBe(skipped);
+            result.Single(d => !d.Approved).Rejections.Single().Reason.Should().Be(ImportRejectionReason.NotDownloaded);
+        }
+
+        [Test]
+        public void should_not_check_library_files_in_download_clients()
+        {
+            GivenAugmentationSuccess();
+            GivenSpecifications(_pass1);
+
+            Subject.GetImportDecisions(_videoFiles, _series);
+
+            Mocker.GetMock<INotDownloadedFileService>()
+                  .Verify(s => s.Find(It.IsAny<DownloadClientItem>(), It.IsAny<IEnumerable<string>>()), Times.Never());
         }
 
         [Test]

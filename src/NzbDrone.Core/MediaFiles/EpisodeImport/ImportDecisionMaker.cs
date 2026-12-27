@@ -5,6 +5,7 @@ using NLog;
 using NzbDrone.Common.Disk;
 using NzbDrone.Common.Extensions;
 using NzbDrone.Core.Download;
+using NzbDrone.Core.Download.PartialPacks;
 using NzbDrone.Core.Download.TrackedDownloads;
 using NzbDrone.Core.MediaFiles.EpisodeImport.Aggregation;
 using NzbDrone.Core.Parser.Model;
@@ -30,6 +31,7 @@ namespace NzbDrone.Core.MediaFiles.EpisodeImport
         private readonly IDetectSample _detectSample;
         private readonly ITrackedDownloadService _trackedDownloadService;
         private readonly ILocalEpisodeCustomFormatCalculationService _formatCalculator;
+        private readonly INotDownloadedFileService _notDownloadedFileService;
         private readonly Logger _logger;
 
         public ImportDecisionMaker(IEnumerable<IImportDecisionEngineSpecification> specifications,
@@ -39,6 +41,7 @@ namespace NzbDrone.Core.MediaFiles.EpisodeImport
                                    IDetectSample detectSample,
                                    ITrackedDownloadService trackedDownloadService,
                                    ILocalEpisodeCustomFormatCalculationService formatCalculator,
+                                   INotDownloadedFileService notDownloadedFileService,
                                    Logger logger)
         {
             _specifications = specifications;
@@ -48,6 +51,7 @@ namespace NzbDrone.Core.MediaFiles.EpisodeImport
             _detectSample = detectSample;
             _trackedDownloadService = trackedDownloadService;
             _formatCalculator = formatCalculator;
+            _notDownloadedFileService = notDownloadedFileService;
             _logger = logger;
         }
 
@@ -72,9 +76,14 @@ namespace NzbDrone.Core.MediaFiles.EpisodeImport
 
             _logger.Debug("Analyzing {0}/{1} files.", newFiles.Count, videoFiles.Count);
 
+            // Files in the series folder aren't checked, they're in the library already
+            var notDownloaded = downloadClientItem != null || sceneSource
+                ? _notDownloadedFileService.Find(downloadClientItem, newFiles).ToDictionary(f => f.Path)
+                : new Dictionary<string, NotDownloadedFile>();
+
             // If not importing from a scene source (series folder for example), then assume all files are not samples
             // to avoid using media info on every file needlessly (especially if Analyse Media Files is disabled).
-            var nonSampleVideoFileCount = sceneSource ? GetNonSampleVideoFileCount(newFiles, series, downloadClientItemInfo, folderInfo) : videoFiles.Count;
+            var nonSampleVideoFileCount = sceneSource ? GetNonSampleVideoFileCount(newFiles.Where(f => !notDownloaded.ContainsKey(f)).ToList(), series, downloadClientItemInfo, folderInfo) : videoFiles.Count;
 
             var decisions = new List<ImportDecision>();
 
@@ -92,7 +101,16 @@ namespace NzbDrone.Core.MediaFiles.EpisodeImport
                     OtherVideoFiles = nonSampleVideoFileCount > 1
                 };
 
-                decisions.AddIfNotNull(GetDecision(localEpisode, downloadClientItem, nonSampleVideoFileCount > 1));
+                var decision = GetDecision(localEpisode, downloadClientItem, nonSampleVideoFileCount > 1);
+
+                if (decision != null && notDownloaded.TryGetValue(file, out var notDownloadedFile))
+                {
+                    var rejection = new ImportRejection(ImportRejectionReason.NotDownloaded, notDownloadedFile.Message);
+
+                    decision = new ImportDecision(localEpisode, decision.Rejections.Prepend(rejection).ToArray());
+                }
+
+                decisions.AddIfNotNull(decision);
             }
 
             return decisions;

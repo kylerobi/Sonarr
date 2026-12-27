@@ -12,6 +12,11 @@ namespace NzbDrone.Core.Download.PartialPacks
         /// </summary>
         List<TorrentFileSelection> GetTorrentFileSelection(string downloadId);
 
+        /// <summary>
+        /// Torrents that hold any of these files, whether they're finished or not.
+        /// </summary>
+        List<string> FindDownloadIds(IReadOnlyCollection<string> paths);
+
         void SetTorrentFilesWanted(string downloadId, IReadOnlyCollection<int> fileIndexes, bool wanted);
 
         /// <summary>

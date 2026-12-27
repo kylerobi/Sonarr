@@ -5,6 +5,7 @@ using FluentAssertions;
 using Moq;
 using NUnit.Framework;
 using NzbDrone.Core.Download;
+using NzbDrone.Core.Download.PartialPacks;
 using NzbDrone.Core.Languages;
 using NzbDrone.Core.MediaFiles.EpisodeImport;
 using NzbDrone.Core.MediaFiles.EpisodeImport.Aggregation;
@@ -73,6 +74,46 @@ namespace NzbDrone.Core.Test.MediaFiles.EpisodeImport.Manual
                             new ImportRejection(ImportRejectionReason.Sample, "Sample"));
 
             Reprocess().Rejections.Select(r => r.Reason).Should().Equal(ImportRejectionReason.Sample);
+        }
+
+        private void GivenNotDownloaded(bool incomplete)
+        {
+            Mocker.GetMock<INotDownloadedFileService>()
+                  .Setup(s => s.Find(It.IsAny<DownloadClientItem>(), It.IsAny<IEnumerable<string>>()))
+                  .Returns(new[] { new NotDownloadedFile { Path = _path, Message = "58%", Incomplete = incomplete } });
+        }
+
+        [Test]
+        public void should_keep_not_downloaded_rejection_when_episodes_were_picked()
+        {
+            GivenRejections();
+            GivenNotDownloaded(true);
+
+            Reprocess().Rejections.Select(r => r.Reason).Should().Equal(ImportRejectionReason.NotDownloaded);
+        }
+
+        [TestCase(true)]
+        [TestCase(false)]
+        public void should_only_import_by_hand_when_the_file_is_complete(bool incomplete)
+        {
+            GivenNotDownloaded(incomplete);
+
+            Mocker.GetMock<IImportApprovedEpisodes>()
+                  .Setup(s => s.Import(It.IsAny<List<ImportDecision>>(), It.IsAny<bool>(), It.IsAny<DownloadClientItem>(), It.IsAny<ImportMode>()))
+                  .Returns(new List<ImportResult>());
+
+            Subject.Execute(new ManualImportCommand
+            {
+                Files = new List<ManualImportFile> { new ManualImportFile { Path = _path, SeriesId = _series.Id, EpisodeIds = new List<int> { 1 } } }
+            });
+
+            Mocker.GetMock<IImportApprovedEpisodes>()
+                  .Verify(s => s.Import(It.Is<List<ImportDecision>>(d => d.Single().Approved == !incomplete), true, null, It.IsAny<ImportMode>()), Times.Once());
+
+            if (incomplete)
+            {
+                ExceptionVerification.ExpectedWarns(1);
+            }
         }
     }
 }

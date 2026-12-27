@@ -48,6 +48,10 @@ namespace NzbDrone.Core.Test.MediaFiles
             Mocker.GetMock<IDiskProvider>().Setup(c => c.FolderExists(It.IsAny<string>()))
                   .Returns(true);
 
+            Mocker.GetMock<IMakeImportDecision>()
+                  .Setup(s => s.GetImportDecisions(It.IsAny<List<string>>(), It.IsAny<Series>(), It.IsAny<DownloadClientItem>(), It.IsAny<ParsedEpisodeInfo>(), It.IsAny<ParsedEpisodeInfo>(), It.IsAny<bool>()))
+                  .Returns(new List<ImportDecision>());
+
             Mocker.GetMock<IImportApprovedEpisodes>()
                   .Setup(s => s.Import(It.IsAny<List<ImportDecision>>(), true, null, ImportMode.Auto))
                   .Returns(new List<ImportResult>());
@@ -99,6 +103,28 @@ namespace NzbDrone.Core.Test.MediaFiles
         {
             Mocker.GetMock<IDiskScanService>().Setup(c => c.GetVideoFiles(It.IsAny<string>(), It.IsAny<bool>()))
                   .Returns(Array.Empty<string>());
+        }
+
+        [Test]
+        public void should_leave_out_files_that_are_not_downloaded()
+        {
+            GivenValidSeries();
+
+            var finished = new ImportDecision(new LocalEpisode());
+            var skipped = new ImportDecision(new LocalEpisode(), new ImportRejection(ImportRejectionReason.NotDownloaded, "3%"));
+
+            Mocker.GetMock<IMakeImportDecision>()
+                  .Setup(s => s.GetImportDecisions(It.IsAny<List<string>>(), It.IsAny<Series>(), It.IsAny<DownloadClientItem>(), It.IsAny<ParsedEpisodeInfo>(), It.IsAny<ParsedEpisodeInfo>(), It.IsAny<bool>()))
+                  .Returns(new List<ImportDecision> { finished, skipped });
+
+            Mocker.GetMock<IImportApprovedEpisodes>()
+                  .Setup(s => s.Import(It.IsAny<List<ImportDecision>>(), true, _trackedDownload.DownloadItem, ImportMode.Auto))
+                  .Returns(new List<ImportResult> { new ImportResult(finished) });
+
+            Subject.ProcessPath(_droneFactory, ImportMode.Auto, _trackedDownload.RemoteEpisode.Series, _trackedDownload.DownloadItem);
+
+            Mocker.GetMock<IImportApprovedEpisodes>()
+                  .Verify(s => s.Import(It.Is<List<ImportDecision>>(d => d.Count == 1 && d[0] == finished), true, _trackedDownload.DownloadItem, ImportMode.Auto), Times.Once());
         }
 
         [Test]

@@ -6,6 +6,7 @@ using Moq;
 using NUnit.Framework;
 using NzbDrone.Common.Disk;
 using NzbDrone.Core.Download;
+using NzbDrone.Core.Download.PartialPacks;
 using NzbDrone.Core.Download.TrackedDownloads;
 using NzbDrone.Core.History;
 using NzbDrone.Core.MediaFiles;
@@ -551,6 +552,23 @@ namespace NzbDrone.Core.Test.Download.CompletedDownloadServiceTests
 
             Mocker.GetMock<IDownloadClient>()
                   .Verify(v => v.GetFiles(It.IsAny<DownloadClientItem>()), Times.Never());
+        }
+
+        [Test]
+        public void should_wait_while_files_are_still_downloading()
+        {
+            _trackedDownload.State = TrackedDownloadState.ImportPending;
+
+            Mocker.GetMock<INotDownloadedFileService>()
+                  .Setup(s => s.GetReasonToWait(_trackedDownload.DownloadItem))
+                  .Returns("Waiting");
+
+            Subject.Import(_trackedDownload);
+
+            _trackedDownload.State.Should().Be(TrackedDownloadState.Downloading);
+
+            Mocker.GetMock<IDownloadedEpisodesImportService>()
+                  .Verify(v => v.ProcessPath(It.IsAny<string>(), It.IsAny<ImportMode>(), It.IsAny<Series>(), It.IsAny<DownloadClientItem>()), Times.Never());
         }
 
         private void GivenNoFilesToImport()

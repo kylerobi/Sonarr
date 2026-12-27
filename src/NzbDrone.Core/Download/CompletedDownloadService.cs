@@ -6,6 +6,7 @@ using NLog;
 using NzbDrone.Common.EnvironmentInfo;
 using NzbDrone.Common.Extensions;
 using NzbDrone.Common.Instrumentation.Extensions;
+using NzbDrone.Core.Download.PartialPacks;
 using NzbDrone.Core.Download.TrackedDownloads;
 using NzbDrone.Core.History;
 using NzbDrone.Core.MediaFiles;
@@ -38,6 +39,7 @@ namespace NzbDrone.Core.Download
         private readonly IRejectedImportService _rejectedImportService;
         private readonly IRejectedFileExtensionService _rejectedFileExtensionService;
         private readonly IProvideDownloadClient _downloadClientProvider;
+        private readonly INotDownloadedFileService _notDownloadedFileService;
         private readonly Logger _logger;
 
         public CompletedDownloadService(IEventAggregator eventAggregator,
@@ -52,6 +54,7 @@ namespace NzbDrone.Core.Download
                                         IRejectedImportService rejectedImportService,
                                         IRejectedFileExtensionService rejectedFileExtensionService,
                                         IProvideDownloadClient downloadClientProvider,
+                                        INotDownloadedFileService notDownloadedFileService,
                                         Logger logger)
         {
             _eventAggregator = eventAggregator;
@@ -66,6 +69,7 @@ namespace NzbDrone.Core.Download
             _rejectedImportService = rejectedImportService;
             _rejectedFileExtensionService = rejectedFileExtensionService;
             _downloadClientProvider = downloadClientProvider;
+            _notDownloadedFileService = notDownloadedFileService;
             _logger = logger;
         }
 
@@ -153,6 +157,19 @@ namespace NzbDrone.Core.Download
             {
                 trackedDownload.Warn("Unable to parse download, automatic import is not possible.");
                 SetStateToImportBlocked(trackedDownload);
+
+                return;
+            }
+
+            var reasonToWait = _notDownloadedFileService.GetReasonToWait(trackedDownload.DownloadItem);
+
+            if (reasonToWait != null)
+            {
+                _logger.Debug("Not importing '{0}' yet: {1}", trackedDownload.DownloadItem.Title, reasonToWait);
+
+                // Checked again on the next refresh, once the download client says it's completed
+                trackedDownload.Warn(new TrackedDownloadStatusMessage(trackedDownload.DownloadItem.Title, reasonToWait));
+                trackedDownload.State = TrackedDownloadState.Downloading;
 
                 return;
             }

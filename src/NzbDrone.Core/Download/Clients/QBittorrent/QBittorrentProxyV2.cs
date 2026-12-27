@@ -108,6 +108,13 @@ namespace NzbDrone.Core.Download.Clients.QBittorrent
             return response;
         }
 
+        public List<QBittorrentTorrent> GetAllTorrents(QBittorrentSettings settings)
+        {
+            var request = BuildRequest(settings).Resource("/api/v2/torrents/info");
+
+            return ProcessRequest<List<QBittorrentTorrent>>(request, settings);
+        }
+
         public bool IsTorrentLoaded(string hash, QBittorrentSettings settings)
         {
             var request = BuildRequest(settings).Resource("/api/v2/torrents/properties")

@@ -207,6 +207,9 @@ namespace NzbDrone.Core.MediaFiles
             }
 
             var decisions = _importDecisionMaker.GetImportDecisions(videoFiles.ToList(), series, downloadClientItem, downloadClientItemInfo, folderInfo, true);
+
+            RemoveNotDownloaded(decisions);
+
             var importResults = _importApprovedEpisodes.Import(decisions, true, downloadClientItem, importMode);
 
             if (importMode == ImportMode.Auto)
@@ -327,7 +330,15 @@ namespace NzbDrone.Core.MediaFiles
             var downloadClientItemInfo = downloadClientItem == null ? null : Parser.Parser.ParseTitle(downloadClientItem.Title);
             var decisions = _importDecisionMaker.GetImportDecisions(new List<string>() { fileInfo.FullName }, series, downloadClientItem, downloadClientItemInfo, null, true);
 
+            RemoveNotDownloaded(decisions);
+
             return _importApprovedEpisodes.Import(decisions, true, downloadClientItem, importMode);
+        }
+
+        // Files the download client skipped aren't part of the download, so they aren't reported as failed imports either
+        private void RemoveNotDownloaded(List<ImportDecision> decisions)
+        {
+            decisions.RemoveAll(d => d.Rejections.Any(r => r.Reason == ImportRejectionReason.NotDownloaded));
         }
 
         private string GetCleanedUpFolderName(string folder)
