@@ -41,7 +41,7 @@ Everything else works as it does in Sonarr's `develop` branch (v5), which this f
 | The same episode in two downloads | Both finish | Once one is imported, the episode's file is unchecked in the other, unless it's an upgrade |
 | "Complete Series" titles without season numbers | Not recognized as a pack | Recognized as the whole series |
 | Automatic search for one episode | Looks for that episode | Looks for the whole season if you need more of it |
-| Files waiting for Manual Import | Only the name and details are shown | Can be played before you import them |
+| Video previews in Manual Import | None, only the file's name and details | A play button on each file, so you can watch it before importing ([more](#video-previews-in-manual-import)) |
 
 ### How it handles packs
 
