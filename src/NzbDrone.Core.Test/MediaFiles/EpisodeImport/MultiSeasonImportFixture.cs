@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -8,6 +9,7 @@ using NzbDrone.Common.Disk;
 using NzbDrone.Core.DataAugmentation.Scene;
 using NzbDrone.Core.Datastore;
 using NzbDrone.Core.Download;
+using NzbDrone.Core.Download.PartialPacks;
 using NzbDrone.Core.Download.TrackedDownloads;
 using NzbDrone.Core.History;
 using NzbDrone.Core.MediaFiles;
@@ -152,6 +154,10 @@ namespace NzbDrone.Core.Test.MediaFiles.EpisodeImport
 
             Mocker.SetConstant<IAggregationService>(Mocker.Resolve<AggregationService>());
 
+            Mocker.SetConstant(new Lazy<IProvideDownloadClient>(() => Mocker.GetMock<IProvideDownloadClient>().Object));
+            Mocker.SetConstant<IPackFileSelector>(Mocker.Resolve<PackFileSelector>());
+            Mocker.SetConstant<IPackNumberingService>(Mocker.Resolve<PackNumberingService>());
+
             Mocker.SetConstant<IEnumerable<IImportDecisionEngineSpecification>>(new IImportDecisionEngineSpecification[]
             {
                 Mocker.Resolve<FullSeasonSpecification>(),
@@ -243,6 +249,61 @@ namespace NzbDrone.Core.Test.MediaFiles.EpisodeImport
             _trackedDownload.State.Should().Be(TrackedDownloadState.ImportBlocked);
 
             ExceptionVerification.ExpectedWarns(1);
+        }
+
+        [Test]
+        public void should_import_anime_pack_that_uses_other_seasons_than_the_series()
+        {
+            GivenAnimePack(restarts: false);
+
+            Subject.Import(_trackedDownload);
+
+            // 51 episodes in each of the pack's two folders, all of them in season 1 of the series
+            Mocker.GetMock<IUpgradeMediaFiles>()
+                  .Verify(s => s.UpgradeEpisodeFile(It.IsAny<EpisodeFile>(), It.Is<LocalEpisode>(l => l.Path.Contains($" - {l.Episodes.Single().EpisodeNumber:00}.")), It.IsAny<bool>()), Times.Exactly(102));
+
+            _trackedDownload.State.Should().Be(TrackedDownloadState.Imported);
+        }
+
+        [Test]
+        public void should_not_import_second_season_of_anime_pack_that_starts_again()
+        {
+            GivenAnimePack(restarts: true);
+
+            Subject.Import(_trackedDownload);
+
+            Mocker.GetMock<IUpgradeMediaFiles>()
+                  .Verify(s => s.UpgradeEpisodeFile(It.IsAny<EpisodeFile>(), It.Is<LocalEpisode>(l => l.Path.Contains("Season 2")), It.IsAny<bool>()), Times.Never());
+
+            Mocker.GetMock<IUpgradeMediaFiles>()
+                  .Verify(s => s.UpgradeEpisodeFile(It.IsAny<EpisodeFile>(), It.Is<LocalEpisode>(l => l.Path.Contains("Season 1")), It.IsAny<bool>()), Times.Exactly(51));
+
+            _trackedDownload.State.Should().Be(TrackedDownloadState.ImportBlocked);
+
+            ExceptionVerification.ExpectedWarns(1);
+        }
+
+        private void GivenAnimePack(bool restarts)
+        {
+            _series.SeriesType = SeriesTypes.Anime;
+            _episodes.Clear();
+            _episodes.AddRange(Enumerable.Range(1, 102).Select(n => new Episode { Id = n, SeriesId = 1, SeasonNumber = 1, EpisodeNumber = n, AbsoluteEpisodeNumber = n }));
+
+            _files = Enumerable.Range(1, 102)
+                               .Select(n => Path.Combine(_root, n > 51 ? "Season 2" : "Season 1", $"Friends (TV) - {(restarts && n > 51 ? n - 51 : n):00}.mkv"))
+                               .ToList();
+
+            Mocker.GetMock<IEpisodeService>()
+                  .Setup(s => s.FindEpisode(1, It.IsAny<int>()))
+                  .Returns<int, int>((_, n) => _episodes.SingleOrDefault(e => e.AbsoluteEpisodeNumber == n));
+
+            Mocker.GetMock<IEpisodeService>()
+                  .Setup(s => s.FindEpisodesBySceneNumbering(1, It.IsAny<int>()))
+                  .Returns(() => new List<Episode>());
+
+            Mocker.GetMock<IDiskProvider>()
+                  .Setup(s => s.GetFiles(_root, true))
+                  .Returns(() => _files);
         }
     }
 }

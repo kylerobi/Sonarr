@@ -3,6 +3,7 @@ using System.IO;
 using FizzWare.NBuilder;
 using FluentAssertions;
 using NUnit.Framework;
+using NzbDrone.Core.Download.PartialPacks;
 using NzbDrone.Core.MediaFiles.EpisodeImport;
 using NzbDrone.Core.MediaFiles.EpisodeImport.Specifications;
 using NzbDrone.Core.Parser.Model;
@@ -125,6 +126,18 @@ namespace NzbDrone.Core.Test.MediaFiles.EpisodeImport.Specifications
 
             result.Accepted.Should().BeFalse();
             result.Reason.Should().Be(ImportRejectionReason.MultiSeason);
+        }
+
+        [Test]
+        public void should_accept_absolute_numbered_anime_file_outside_its_season_folder_when_numbering_carries_on()
+        {
+            GivenAnimeFileInFolder(@"C:\Test\Series.Title.S01-S03\Season 2\[RlsGrp] Series Title - 52 [1080p].mkv", new Episode { SeasonNumber = 1, EpisodeNumber = 52 });
+
+            Mocker.GetMock<IPackNumberingService>()
+                  .Setup(s => s.ContinuesAcrossSeasons(_localEpisode.Series, _localEpisode.Path, null))
+                  .Returns(true);
+
+            Subject.IsSatisfiedBy(_localEpisode, null).Accepted.Should().BeTrue();
         }
 
         [Test]
