@@ -1,7 +1,7 @@
 # <img width="24px" src="./Logo/256.png" alt="Sonarr"></img> Sonarr
 
 > [!IMPORTANT]
-> This is an independent fork of Sonarr that adds multi-season and partial pack support. The Sonarr team has not reviewed or approved these changes.
+> This is an independent fork of Sonarr that adds multi-season and partial pack support, and video previews in Manual Import. The Sonarr team has not reviewed or approved these changes.
 > Open pull requests and issues for it [in this repository](https://github.com/kylerobi/Sonarr), never at Sonarr/Sonarr, and don't ask the Sonarr team for support with it.
 
 [![Translated](https://translate.servarr.com/widget/servarr/sonarr/svg-badge.svg)](https://translate.servarr.com/engage/servarr/)
@@ -15,7 +15,7 @@ Sonarr is a PVR for Usenet and BitTorrent users. It can monitor multiple RSS fee
 
 Many older and finished shows are only shared as big torrents: "Seasons 1-8", "Complete Series". Official Sonarr doesn't grab those automatically. You have to find one yourself, and it downloads all of it, even if you only need three episodes.
 
-This fork grabs those packs for you and downloads only the episodes you're missing or want to upgrade.
+This fork grabs those packs for you and downloads only the episodes you're missing or want to upgrade. When a file needs importing by hand, you can also play it first to see which episode it is.
 
 **It's a good fit if you:**
 
@@ -41,6 +41,7 @@ Everything else works as it does in Sonarr's `develop` branch (v5), which this f
 | The same episode in two downloads | Both finish | Once one is imported, the episode's file is unchecked in the other, unless it's an upgrade |
 | "Complete Series" titles without season numbers | Not recognized as a pack | Recognized as the whole series |
 | Automatic search for one episode | Looks for that episode | Looks for the whole season if you need more of it |
+| Files waiting for Manual Import | Only the name and details are shown | Can be played before you import them |
 
 ### How it handles packs
 
@@ -49,7 +50,6 @@ Everything else works as it does in Sonarr's `develop` branch (v5), which this f
 - **Skips the extras.** OVAs, creditless openings and endings, and trailers are left out, even when you want every episode in the pack. A file is kept if its name gives the season and number of an episode you want.
 - **Imports only finished files.** A file that qBittorrent skipped or has not fully downloaded is never imported, even when the rest of the pack is done. This also applies to folder scans and manual imports.
 - **Files episodes under the right number.** If a file's title or length, or the way its release is numbered, shows it's another episode, it waits in the queue for you to choose the episode instead of being imported under the wrong one. When TheTVDB renumbers episodes you already have, their files move along if the files themselves show they belong to the new number.
-- **Lets you watch before you import.** Each file in Manual Import has a play button that opens a preview, so you can check which episode it is. Previews need `ffmpeg`, which the Docker image includes.
 - **Doesn't download an episode twice.** Once an episode is imported, its file is unchecked in other torrents still downloading it, unless it would be an upgrade. This covers single episodes, season packs and multi-season packs.
 - **Unchecks files, doesn't stop torrents.** The rest of the torrent keeps downloading, and what it already has keeps seeding.
 - **Survives restarts.** It checks your library again after Sonarr or qBittorrent restarts, so nothing is missed in between.
@@ -58,6 +58,17 @@ Everything else works as it does in Sonarr's `develop` branch (v5), which this f
 - **Keeps going when it isn't sure.** If it can't match every file to an episode, it unchecks only the ones that are clearly other episodes and downloads the rest.
 - **Avoids mix-ups with sequels.** Automatic searches reject a release that an indexer lists under your show's ID when its title looks like a sequel or spin-off.
 - **Looks after your ratio.** If a pack turns out to have none of the episodes you want but has already downloaded something, it's left to seed instead of being removed.
+
+### Video previews in Manual Import
+
+When a file's name doesn't tell you which episode it is, press the play button next to it in Manual Import. A player opens where you can skip to any point, such as the title card.
+
+- **Plays most formats.** The video is converted to a small 480p version while you watch, so files that browsers can't normally play, like 4K HDR in MKV, work too. Disc images (ISO, IMG) and VOB files can't be previewed.
+- **Leaves nothing behind.** The file itself isn't changed, no converted video is saved to disk, and converting stops when you close the player.
+- **Goes easy on the server.** Only a few seconds are converted at a time, at low priority, with at most two conversions running at once. Large 4K files take a few seconds longer to start.
+- **Handles unfinished files.** If part of a file is damaged or not downloaded yet, you see a message and can skip to another part.
+
+There's nothing to turn on. Previews need `ffmpeg`, which the Docker image includes. Without Docker, install `ffmpeg` so that Sonarr can find it in the `PATH`, or put it in the same folder as Sonarr. Without it, everything else still works.
 
 ### Settings
 
@@ -108,7 +119,7 @@ Build an image of this fork, based on [linuxserver/sonarr](https://docs.linuxser
 docker build -f docker/fork/Dockerfile -t sonarr-multi-season .
 ```
 
-It takes the same settings and `/config` folder as linuxserver/sonarr. Back up `/config` first, because an upgraded database can't be opened by an older or official Sonarr version.
+It takes the same settings and `/config` folder as linuxserver/sonarr, and adds `ffmpeg` for video previews. Back up `/config` first, because an upgraded database can't be opened by an older or official Sonarr version.
 
 ## Support
 
