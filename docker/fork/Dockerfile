@@ -45,6 +45,8 @@ RUN --mount=type=cache,target=/root/.nuget/packages \
       --filter "TestCategory!=ManualTest&TestCategory!=WINDOWS&TestCategory!=IntegrationTest&TestCategory!=AutomationTest&FullyQualifiedName!~RefreshEpisodeServiceFixture&FullyQualifiedName!~UpdatePackageProviderFixture"
 
 FROM ${BASE_IMAGE}
+# Converts videos for the previews in Manual Import
+RUN apk add --no-cache ffmpeg
 ARG SONARR_VERSION=5.0.0.1
 RUN rm -rf /app/sonarr/bin/*
 COPY --from=backend /out/ /app/sonarr/bin/

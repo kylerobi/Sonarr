@@ -45,6 +45,7 @@
     "element-class": "0.2.2",
     "filesize": "10.1.6",
     "fuse.js": "7.5.0",
+    "hls.js": "1.7.5",
     "jdu": "1.0.0",
     "jquery": "3.7.1",
     "lodash": "4.18.1",

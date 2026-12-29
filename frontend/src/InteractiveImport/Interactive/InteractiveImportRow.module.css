@@ -4,6 +4,12 @@
   word-break: break-all;
 }
 
+.preview {
+  composes: button from 'Components/Link/IconButton.module.css';
+
+  margin-inline-end: 5px;
+}
+
 .quality,
 .languages {
   composes: cell from 'Components/Table/Cells/TableRowCellButton.module.css';

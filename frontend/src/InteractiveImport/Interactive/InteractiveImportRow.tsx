@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useSelect } from 'App/Select/SelectContext';
 import Icon from 'Components/Icon';
+import IconButton from 'Components/Link/IconButton';
 import LoadingIndicator from 'Components/Loading/LoadingIndicator';
 import TableRowCell from 'Components/Table/Cells/TableRowCell';
 import TableRowCellButton from 'Components/Table/Cells/TableRowCellButton';
@@ -20,6 +21,7 @@ import { SelectedEpisode } from 'InteractiveImport/Episode/SelectEpisodeModalCon
 import SelectIndexerFlagsModal from 'InteractiveImport/IndexerFlags/SelectIndexerFlagsModal';
 import InteractiveImport from 'InteractiveImport/InteractiveImport';
 import SelectLanguageModal from 'InteractiveImport/Language/SelectLanguageModal';
+import VideoPreviewModal from 'InteractiveImport/Preview/VideoPreviewModal';
 import SelectQualityModal from 'InteractiveImport/Quality/SelectQualityModal';
 import SelectReleaseGroupModal from 'InteractiveImport/ReleaseGroup/SelectReleaseGroupModal';
 import ReleaseType from 'InteractiveImport/ReleaseType';
@@ -47,7 +49,8 @@ type SelectType =
   | 'quality'
   | 'language'
   | 'indexerFlags'
-  | 'releaseType';
+  | 'releaseType'
+  | 'preview';
 
 type SelectedChangeProps = SelectStateInputProps & {
   hasEpisodeFileId: boolean;
@@ -56,6 +59,7 @@ type SelectedChangeProps = SelectStateInputProps & {
 interface InteractiveImportRowProps {
   id: number;
   allowSeriesChange: boolean;
+  path: string;
   relativePath: string;
   series?: Series;
   seasonNumber?: number;
@@ -82,6 +86,7 @@ function InteractiveImportRow(props: InteractiveImportRowProps) {
   const {
     id,
     allowSeriesChange,
+    path,
     relativePath,
     series,
     seasonNumber,
@@ -192,6 +197,10 @@ function InteractiveImportRow(props: InteractiveImportRowProps) {
 
   const onSelectModalClose = useCallback(() => {
     setSelectModalOpen(null);
+  }, [setSelectModalOpen]);
+
+  const onPreviewPress = useCallback(() => {
+    setSelectModalOpen('preview');
   }, [setSelectModalOpen]);
 
   const onSelectSeriesPress = useCallback(() => {
@@ -407,6 +416,13 @@ function InteractiveImportRow(props: InteractiveImportRowProps) {
       />
 
       <TableRowCell className={styles.relativePath} title={relativePath}>
+        <IconButton
+          className={styles.preview}
+          name={icons.PLAY}
+          title={translate('VideoPreview')}
+          onPress={onPreviewPress}
+        />
+
         {relativePath}
       </TableRowCell>
 
@@ -560,6 +576,13 @@ function InteractiveImportRow(props: InteractiveImportRowProps) {
           />
         ) : null}
       </TableRowCell>
+
+      <VideoPreviewModal
+        isOpen={selectModalOpen === 'preview'}
+        path={path}
+        relativePath={relativePath}
+        onModalClose={onSelectModalClose}
+      />
 
       <SelectSeriesModal
         isOpen={selectModalOpen === 'series'}

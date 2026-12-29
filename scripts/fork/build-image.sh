@@ -31,6 +31,11 @@ logs=$(docker logs "$name" 2>&1)
 grep -qF "Version $version" <<< "$logs" || { echo "FAIL: Sonarr did not report version $version" >&2; exit 1; }
 if grep -E '\[Fatal\]|SQLiteException|Migration.*(failed|error)' <<< "$logs"; then echo "FAIL: errors at startup" >&2; exit 1; fi
 docker exec -u abc "$name" /app/sonarr/bin/ffprobe -version >/dev/null || { echo "FAIL: Sonarr's user can't run ffprobe" >&2; exit 1; }
+filters=$(docker exec -u abc "$name" ffmpeg -hide_banner -filters) || { echo "FAIL: Sonarr's user can't run ffmpeg" >&2; exit 1; }
+for filter in tonemap zscale; do
+  grep -qw "$filter" <<< "$filters" || { echo "FAIL: ffmpeg has no $filter filter" >&2; exit 1; }
+done
+docker exec -u abc "$name" sh -c 'ffmpeg -v error -f lavfi -i testsrc=d=1 -f lavfi -i sine=d=1 -c:v libx264 -c:a aac -f mpegts - | wc -c | grep -qvx 0' || { echo "FAIL: ffmpeg can't make a preview" >&2; exit 1; }
 if [ -n "$previous" ]; then
   docker exec "$name" sh -c 'ls /config/Backups/pre-upgrade/*.tar.gz' || { echo "FAIL: no backup before the upgrade" >&2; exit 1; }
 fi

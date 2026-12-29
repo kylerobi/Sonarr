@@ -49,6 +49,7 @@ Everything else works as it does in Sonarr's `develop` branch (v5), which this f
 - **Skips the extras.** OVAs, creditless openings and endings, and trailers are left out, even when you want every episode in the pack. A file is kept if its name gives the season and number of an episode you want.
 - **Imports only finished files.** A file that qBittorrent skipped or has not fully downloaded is never imported, even when the rest of the pack is done. This also applies to folder scans and manual imports.
 - **Files episodes under the right number.** If a file's title or length, or the way its release is numbered, shows it's another episode, it waits in the queue for you to choose the episode instead of being imported under the wrong one. When TheTVDB renumbers episodes you already have, their files move along if the files themselves show they belong to the new number.
+- **Lets you watch before you import.** Each file in Manual Import has a play button that opens a preview, so you can check which episode it is. Previews need `ffmpeg`, which the Docker image includes.
 - **Doesn't download an episode twice.** Once an episode is imported, its file is unchecked in other torrents still downloading it, unless it would be an upgrade. This covers single episodes, season packs and multi-season packs.
 - **Unchecks files, doesn't stop torrents.** The rest of the torrent keeps downloading, and what it already has keeps seeding.
 - **Survives restarts.** It checks your library again after Sonarr or qBittorrent restarts, so nothing is missed in between.

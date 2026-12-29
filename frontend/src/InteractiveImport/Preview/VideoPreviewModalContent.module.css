@@ -1,0 +1,17 @@
+.path {
+  margin-bottom: 10px;
+  word-break: break-all;
+}
+
+.warning {
+  composes: alert from 'Components/Alert.module.css';
+
+  margin-bottom: 10px;
+}
+
+.video {
+  display: block;
+  max-height: 60vh;
+  width: 100%;
+  background-color: #000;
+}
