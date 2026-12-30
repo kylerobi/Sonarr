@@ -1,8 +1,10 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using FluentAssertions;
 using Moq;
 using NUnit.Framework;
+using NzbDrone.Common.Extensions;
 using NzbDrone.Core.Download;
 using NzbDrone.Core.Download.History;
 using NzbDrone.Core.Download.TrackedDownloads;
@@ -160,6 +162,58 @@ namespace NzbDrone.Core.Test.Download.TrackedDownloads
 
             trackedDownload.RemoteEpisode.IsPartialPack.Should().Be(partial);
             trackedDownload.RemoteEpisode.Episodes.Select(e => e.Id).Should().BeEquivalentTo(grabbed);
+        }
+
+        [TestCase(-60, new[] { 1, 2, 5 }, Description = "Grabbed months ago, removed, and grabbed again")]
+        [TestCase(null, new[] { 1, 2, 3, 4, 5, 6 }, Description = "The client doesn't tell when it was added")]
+        [TestCase(-60 * 24 * 90, new[] { 1, 2, 3, 4, 5, 6 }, Description = "Still in the client since the first grab, more episodes were added")]
+        [TestCase(0, new int[0], Description = "Added just now, the new grab isn't recorded yet")]
+        [TestCase(-20, new[] { 1, 2, 3, 4, 5, 6 }, Description = "Added again by hand after the last grab")]
+        public void should_only_want_what_a_torrent_was_grabbed_for_since_it_was_added(int? addedMinutes, int[] expected)
+        {
+            const string sourceTitle = "[Raws] TV Series S01  - 003 ~ 008 [1080p CR WEB-DL AVC AAC][MultiSub] [BATCH]";
+            var series = new Series { Id = 5 };
+            var now = DateTime.UtcNow;
+            var history = new List<EpisodeHistory>();
+
+            history.AddRange(new[] { 3, 4, 5, 6 }.Select(id => new EpisodeHistory { DownloadId = "35238", SourceTitle = sourceTitle, SeriesId = 5, EpisodeId = id, EventType = EpisodeHistoryEventType.Grabbed, Date = now.AddDays(-60) }));
+            history.AddRange(new[] { 1, 2, 5 }.Select(id => new EpisodeHistory { DownloadId = "35238", SourceTitle = sourceTitle, SeriesId = 5, EpisodeId = id, EventType = EpisodeHistoryEventType.Grabbed, Date = now.AddMinutes(-59) }));
+
+            Mocker.GetMock<IHistoryService>().Setup(s => s.FindByDownloadId("35238")).Returns(history);
+
+            Mocker.GetMock<IParsingService>()
+                  .Setup(s => s.Map(It.IsAny<ParsedEpisodeInfo>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<string>(), It.IsAny<int>(), null))
+                  .Returns<ParsedEpisodeInfo, int, int, string, int, SearchCriteriaBase>((info, _, _, _, _, _) => new RemoteEpisode { Series = series, ParsedEpisodeInfo = info, Episodes = Enumerable.Range(3, 6).Select(id => new Episode { Id = id }).ToList() });
+
+            Mocker.GetMock<IParsingService>()
+                  .Setup(s => s.Map(It.IsAny<ParsedEpisodeInfo>(), 5, It.IsAny<IEnumerable<int>>()))
+                  .Returns<ParsedEpisodeInfo, int, IEnumerable<int>>((info, _, ids) => new RemoteEpisode { Series = series, ParsedEpisodeInfo = info, Episodes = ids.Select(id => new Episode { Id = id }).ToList() });
+
+            Mocker.GetMock<IParsingService>()
+                  .Setup(s => s.Map(It.IsAny<ParsedEpisodeInfo>(), series))
+                  .Returns<ParsedEpisodeInfo, Series>((info, _) => new RemoteEpisode { Series = series, ParsedEpisodeInfo = info, Episodes = Enumerable.Range(1, 8).Select(id => new Episode { Id = id }).ToList() });
+
+            var client = new DownloadClientDefinition { Id = 1, Protocol = DownloadProtocol.Torrent };
+            var item = new DownloadClientItem
+            {
+                Title = "[Raws] TV Series - 03 ~ 08 [1080p]",
+                DownloadId = "35238",
+                AddedToClient = addedMinutes.HasValue ? now.AddMinutes(addedMinutes.Value) : null,
+                DownloadClientInfo = new DownloadClientItemClientInfo { Protocol = client.Protocol, Id = client.Id, Name = client.Name }
+            };
+
+            var trackedDownload = Subject.TrackDownload(client, item);
+
+            if (expected.Empty())
+            {
+                trackedDownload.Added.Should().BeNull();
+                trackedDownload.RemoteEpisode.IsPartialPack.Should().BeFalse();
+
+                return;
+            }
+
+            trackedDownload.RemoteEpisode.IsPartialPack.Should().BeTrue();
+            trackedDownload.RemoteEpisode.Episodes.Select(e => e.Id).Should().BeEquivalentTo(expected);
         }
 
         [TestCase("TV.Series.S01.1080p.WEB-DL-GRP", 1)]

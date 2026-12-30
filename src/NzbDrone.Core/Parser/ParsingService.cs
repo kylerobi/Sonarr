@@ -923,6 +923,8 @@ namespace NzbDrone.Core.Parser
                     episodeInfo = _episodeService.FindEpisode(series.Id, mappedSeasonNumber, episodeNumber);
                 }
 
+                episodeInfo ??= FindEpisodeNumberedAcrossSeasons(series, mappedSeasonNumber, episodeNumber);
+
                 if (episodeInfo != null)
                 {
                     result.Add(episodeInfo);
@@ -934,6 +936,27 @@ namespace NzbDrone.Core.Parser
             }
 
             return result;
+        }
+
+        // Some anime releases name the season but keep counting episodes from the start of the show: "S02E33" is the first
+        // episode of season 2 after 32 in season 1. Only when the season has no such episode, and that one is in the same season.
+        private Episode FindEpisodeNumberedAcrossSeasons(Series series, int seasonNumber, int episodeNumber)
+        {
+            if (series.SeriesType != SeriesTypes.Anime || seasonNumber <= 1)
+            {
+                return null;
+            }
+
+            var episode = _episodeService.FindEpisode(series.Id, episodeNumber);
+
+            if (episode?.SeasonNumber != seasonNumber)
+            {
+                return null;
+            }
+
+            _logger.Debug("Using absolute episode number {0} for: {1} - TVDB: {2}x{3:00}", episodeNumber, series.Title, episode.SeasonNumber, episode.EpisodeNumber);
+
+            return episode;
         }
     }
 }

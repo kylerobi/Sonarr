@@ -809,5 +809,36 @@ namespace NzbDrone.Core.Test.ParserTests.ParsingServiceTests
             Mocker.GetMock<IEpisodeService>()
                   .Verify(v => v.FindEpisode(_series.TvdbId, _parsedEpisodeInfo.SeasonNumbers.First(), _parsedEpisodeInfo.EpisodeNumbers.First()), Times.Once());
         }
+
+        [TestCase(SeriesTypes.Anime, 2, 33, 2, true)]
+        [TestCase(SeriesTypes.Anime, 2, 33, 3, false)]
+        [TestCase(SeriesTypes.Anime, 2, 33, 1, false)]
+        [TestCase(SeriesTypes.Anime, 0, 33, 0, false)]
+        [TestCase(SeriesTypes.Standard, 2, 33, 2, false)]
+        public void should_use_the_absolute_number_when_a_season_does_not_have_the_episode(SeriesTypes seriesType, int season, int episode, int foundSeason, bool matches)
+        {
+            _series.SeriesType = seriesType;
+            _parsedEpisodeInfo.SeasonNumbers = [season];
+            _parsedEpisodeInfo.EpisodeNumbers = [episode];
+
+            Mocker.GetMock<IEpisodeService>()
+                  .Setup(s => s.FindEpisode(_series.Id, episode))
+                  .Returns(new Episode { Id = 9, SeasonNumber = foundSeason, EpisodeNumber = 1, AbsoluteEpisodeNumber = episode });
+
+            Subject.GetEpisodes(_parsedEpisodeInfo, _series, true).Select(e => e.Id).Should().BeEquivalentTo(matches ? new[] { 9 } : Array.Empty<int>());
+        }
+
+        [Test]
+        public void should_prefer_the_episode_number_of_the_season_over_the_absolute_number()
+        {
+            _series.SeriesType = SeriesTypes.Anime;
+            _parsedEpisodeInfo.SeasonNumbers = [2];
+            _parsedEpisodeInfo.EpisodeNumbers = [14];
+
+            Mocker.GetMock<IEpisodeService>().Setup(s => s.FindEpisode(_series.Id, 2, 14)).Returns(new Episode { Id = 1, SeasonNumber = 2 });
+            Mocker.GetMock<IEpisodeService>().Setup(s => s.FindEpisode(_series.Id, 14)).Returns(new Episode { Id = 2, SeasonNumber = 2 });
+
+            Subject.GetEpisodes(_parsedEpisodeInfo, _series, true).Should().ContainSingle(e => e.Id == 1);
+        }
     }
 }

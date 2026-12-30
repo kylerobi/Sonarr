@@ -24,6 +24,11 @@ namespace NzbDrone.Core.Download
         public bool CanMoveFiles { get; set; }
         public bool CanBeRemoved { get; set; }
 
+        /// <summary>
+        /// When it was added to the download client (UTC), null when the client doesn't tell.
+        /// </summary>
+        public DateTime? AddedToClient { get; set; }
+
         public DownloadClientItem Clone()
         {
             return MemberwiseClone() as DownloadClientItem;

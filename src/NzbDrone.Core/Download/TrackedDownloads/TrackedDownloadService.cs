@@ -36,6 +36,8 @@ namespace NzbDrone.Core.Download.TrackedDownloads
                                           IHandle<SeriesBulkEditedEvent>,
                                           IHandle<SeriesDeletedEvent>
     {
+        private static readonly TimeSpan AddedToClientTolerance = TimeSpan.FromMinutes(10);
+
         private readonly IParsingService _parsingService;
         private readonly IHistoryService _historyService;
         private readonly ISeriesService _seriesService;
@@ -138,7 +140,7 @@ namespace NzbDrone.Core.Download.TrackedDownloads
                         : _parsingService.Map(parsedEpisodeInfo, 0, 0, null, 0);
                 }
 
-                var historyItems = _historyService.FindByDownloadId(downloadItem.DownloadId)
+                var historyItems = WithoutEarlierDownloads(_historyService.FindByDownloadId(downloadItem.DownloadId), downloadItem)
                     .OrderByDescending(h => h.Date)
                     .ToList();
 
@@ -243,6 +245,29 @@ namespace NzbDrone.Core.Download.TrackedDownloads
             {
                 _cache.Remove(trackedDownload.DownloadItem.DownloadId);
             }
+        }
+
+        // The same torrent can have been grabbed, removed and grabbed again months later. Only what it was grabbed for since it
+        // was added to the download client is wanted from it now, not the episodes of the earlier downloads.
+        private static List<EpisodeHistory> WithoutEarlierDownloads(List<EpisodeHistory> historyItems, DownloadClientItem downloadItem)
+        {
+            if (downloadItem.AddedToClient == null)
+            {
+                return historyItems;
+            }
+
+            // The clocks of Sonarr and the download client can differ a little
+            var since = downloadItem.AddedToClient.Value - AddedToClientTolerance;
+
+            // Without a grab since then, someone added it (again) by hand, and the earlier grabs are all that is known.
+            // Right after it's added the grab may still have to be recorded, so those aren't used yet.
+            if (!historyItems.Any(h => h.EventType == EpisodeHistoryEventType.Grabbed && h.Date >= since) &&
+                downloadItem.AddedToClient.Value < DateTime.UtcNow - AddedToClientTolerance)
+            {
+                return historyItems;
+            }
+
+            return historyItems.Where(h => h.EventType != EpisodeHistoryEventType.Grabbed || h.Date >= since).ToList();
         }
 
         private void RestorePartialPack(RemoteEpisode remoteEpisode, List<EpisodeHistory> historyItems)
