@@ -20,6 +20,7 @@ using NzbDrone.Core.Messaging.Commands;
 using NzbDrone.Core.Messaging.Events;
 using NzbDrone.Core.Parser;
 using NzbDrone.Core.Parser.Model;
+using NzbDrone.Core.Qualities;
 using NzbDrone.Core.Tv;
 
 namespace NzbDrone.Core.Download.PartialPacks
@@ -267,13 +268,6 @@ namespace NzbDrone.Core.Download.PartialPacks
                 return added;
             }
 
-            var missing = episodes.Where(e => !e.HasFile).ToList();
-
-            if (missing.Empty())
-            {
-                return added;
-            }
-
             // Packs are found through the history, so one that was imported and isn't in the queue anymore is found too
             var packGrabs = _historyService.GetBySeries(series.Id, EpisodeHistoryEventType.Grabbed)
                                            .Where(h => h.DownloadId.IsNotNullOrWhiteSpace() &&
@@ -283,7 +277,7 @@ namespace NzbDrone.Core.Download.PartialPacks
 
             foreach (var packGrab in packGrabs)
             {
-                var remaining = missing.Where(e => added.All(a => a.Id != e.Id)).ToList();
+                var remaining = episodes.Where(e => added.All(a => a.Id != e.Id)).ToList();
 
                 if (remaining.Empty())
                 {
@@ -342,7 +336,7 @@ namespace NzbDrone.Core.Download.PartialPacks
             return true;
         }
 
-        private List<Episode> DownloadFromExistingPack(string downloadId, List<EpisodeHistory> grabs, Series series, List<Episode> missing)
+        private List<Episode> DownloadFromExistingPack(string downloadId, List<EpisodeHistory> grabs, Series series, List<Episode> wanted)
         {
             var none = new List<Episode>();
             var downloadHistory = _downloadHistoryService.GetLatestDownloadHistoryItem(downloadId);
@@ -363,8 +357,26 @@ namespace NzbDrone.Core.Download.PartialPacks
             }
 
             var remoteEpisode = _parsingService.Map(parsedEpisodeInfo, series);
+            var packEpisodeIds = remoteEpisode.Episodes.Select(e => e.Id).ToHashSet();
+            var inPack = wanted.Where(e => packEpisodeIds.Contains(e.Id)).ToList();
+
+            if (inPack.Empty())
+            {
+                return none;
+            }
+
+            remoteEpisode.Release = downloadHistory.Release ?? new ReleaseInfo();
+            remoteEpisode.Release.Title ??= sourceTitle;
+            remoteEpisode.Release.DownloadProtocol = DownloadProtocol.Torrent;
+            remoteEpisode.Release.Indexer ??= grabs.First().Data.GetValueOrDefault(EpisodeHistory.INDEXER);
+            remoteEpisode.ReleaseSource = ReleaseSourceType.Search;
+
             var grabbedEpisodeIds = grabs.Select(h => h.EpisodeId).ToHashSet();
-            var candidates = missing.Where(e => remoteEpisode.Episodes.Any(p => p.Id == e.Id) && !grabbedEpisodeIds.Contains(e.Id)).ToList();
+            var imports = _historyService.FindByDownloadId(downloadId).Where(h => h.EventType == EpisodeHistoryEventType.DownloadFolderImported).ToList();
+            var importedEpisodeIds = imports.Select(h => h.EpisodeId).ToHashSet();
+
+            // An episode that was already imported from this pack isn't taken from it again
+            var candidates = inPack.Where(e => !importedEpisodeIds.Contains(e.Id) && (!e.HasFile || IsBetterQuality(e, parsedEpisodeInfo.Quality, series))).ToList();
 
             if (candidates.Empty())
             {
@@ -391,6 +403,52 @@ namespace NzbDrone.Core.Download.PartialPacks
                 return none;
             }
 
+            var present = candidates.Where(e => e.HasFile).ToList();
+
+            if (present.Any())
+            {
+                var better = FindBetterCopies(series, present, imports, files, parsedEpisodeInfo.Quality);
+
+                candidates = candidates.Where(e => !e.HasFile || better.Contains(e.Id)).ToList();
+
+                if (candidates.Empty())
+                {
+                    _logger.Debug("{0} has no better copies of the wanted episodes", sourceTitle);
+
+                    return none;
+                }
+            }
+
+            // Sonarr is done with it: it was imported, or isn't in the queue
+            var trackedDownload = _trackedDownloadService.Find(downloadId);
+            var isDone = trackedDownload == null
+                ? !downloadClient.GetItems().Any(i => downloadId.Equals(i.DownloadId, StringComparison.OrdinalIgnoreCase))
+                : trackedDownload.State == TrackedDownloadState.Imported;
+
+            // Episodes it was grabbed for but that never were imported: only when their files were downloaded, and once,
+            // so a file that can't be imported doesn't keep other releases from being searched for
+            var neverImported = candidates.Where(e => grabbedEpisodeIds.Contains(e.Id)).ToList();
+
+            if (neverImported.Any())
+            {
+                var triedIds = grabs.Where(h => ExistingPackGrabs.GetSince(h) != null).Select(h => h.EpisodeId).ToHashSet();
+                var retry = isDone ? neverImported.Where(e => !triedIds.Contains(e.Id)).ToList() : none;
+
+                if (retry.Any())
+                {
+                    var downloaded = _packFileSelector.Select(series, retry.Select(e => e.Id).ToList(), files.Where(f => f.Wanted && f.Progress >= 1).ToList());
+
+                    retry = downloaded.Matched ? retry.Where(e => downloaded.CoveredEpisodeIds.Contains(e.Id)).ToList() : none;
+                }
+
+                candidates = candidates.Where(e => !grabbedEpisodeIds.Contains(e.Id) || retry.Contains(e)).ToList();
+
+                if (candidates.Empty())
+                {
+                    return none;
+                }
+            }
+
             var selection = _packFileSelector.Select(series, candidates.Select(e => e.Id).ToList(), files);
 
             if (!selection.Matched)
@@ -407,6 +465,12 @@ namespace NzbDrone.Core.Download.PartialPacks
 
             try
             {
+                // Its files were chosen long ago: what it seeds isn't turned off for being other episodes
+                if (isDone)
+                {
+                    fileSelector.MarkTorrentFileSelectionApplied(downloadId);
+                }
+
                 fileSelector.ContinueTorrent(downloadId);
             }
             catch
@@ -417,20 +481,14 @@ namespace NzbDrone.Core.Download.PartialPacks
                 throw;
             }
 
-            _logger.Info("Downloading {0} more episode(s) from {1}, which is already in {2}", covered.Count, sourceTitle, downloadClient.Definition.Name);
+            _logger.Info("Using {0} more episode(s) from {1}, which is already in {2} ({3} files still have to be downloaded)", covered.Count, sourceTitle, downloadClient.Definition.Name, enable.Count);
 
             // The grab is recorded for the added episodes, so they're expected when the download is imported
             remoteEpisode.PackEpisodes = remoteEpisode.Episodes;
             remoteEpisode.Episodes = covered;
-            remoteEpisode.Release = downloadHistory.Release ?? new ReleaseInfo();
-            remoteEpisode.Release.Title ??= sourceTitle;
-            remoteEpisode.Release.DownloadProtocol = DownloadProtocol.Torrent;
-            remoteEpisode.Release.Indexer ??= grabs.First().Data.GetValueOrDefault(EpisodeHistory.INDEXER);
-            remoteEpisode.ReleaseSource = ReleaseSourceType.Search;
+            remoteEpisode.ExistingPackSince = isDone ? DateTime.UtcNow : null;
             remoteEpisode.CustomFormats = _formatService.ParseCustomFormat(remoteEpisode, remoteEpisode.Release.Size);
             remoteEpisode.CustomFormatScore = series.QualityProfile?.Value?.CalculateCustomFormatScore(remoteEpisode.CustomFormats) ?? 0;
-
-            var trackedDownload = _trackedDownloadService.Find(downloadId);
 
             if (trackedDownload?.RemoteEpisode is { IsPartialPack: true } && trackedDownload.State == TrackedDownloadState.Downloading)
             {
@@ -740,8 +798,11 @@ namespace NzbDrone.Core.Download.PartialPacks
 
             var missing = remoteEpisode.Episodes.Where(e => !known.EpisodeIds.Contains(e.Id)).ToList();
 
+            // Every file of a finished pack that more was taken from is still on, but only what was taken now is expected
+            var expected = remoteEpisode.ExistingPackSince == null ? packEpisodes : remoteEpisode.Episodes;
+
             remoteEpisode.PackEpisodes = packEpisodes;
-            remoteEpisode.Episodes = packEpisodes.Where(e => known.EpisodeIds.Contains(e.Id)).ToList();
+            remoteEpisode.Episodes = expected.Where(e => known.EpisodeIds.Contains(e.Id)).ToList();
 
             if (missing.Empty())
             {
@@ -862,6 +923,59 @@ namespace NzbDrone.Core.Download.PartialPacks
         private static string InfoHashKey(string infoHash)
         {
             return infoHash.IsNullOrWhiteSpace() ? null : "infohash:" + infoHash.ToLowerInvariant();
+        }
+
+        // One pack can have several qualities, so it goes by each file's name, and by the pack's name only where the file's says nothing
+        private HashSet<int> FindBetterCopies(Series series, List<Episode> episodes, List<EpisodeHistory> imports, List<TorrentFileSelection> files, QualityModel packQuality)
+        {
+            var better = new HashSet<int>();
+            var importedIds = imports.Select(h => h.EpisodeId).Distinct().ToList();
+            var videos = files.Where(f => MediaFileExtensions.Extensions.Contains(Path.GetExtension(f.RelativePath)));
+
+            foreach (var group in videos.Select(f => (File: f, Quality: GetFileQuality(f, packQuality))).GroupBy(f => f.Quality.Quality.Id))
+            {
+                var groupFiles = group.Select(f => f.File).ToList();
+                var importedFromGroup = importedIds.Any() ? _packFileSelector.Select(series, importedIds, groupFiles).CoveredEpisodeIds : new HashSet<int>();
+                var quality = GetActualQuality(group.First().Quality, imports.Where(h => importedFromGroup.Contains(h.EpisodeId)).ToList(), series);
+                var covered = _packFileSelector.Select(series, episodes.Select(e => e.Id).ToList(), groupFiles).CoveredEpisodeIds;
+
+                better.UnionWith(episodes.Where(e => covered.Contains(e.Id) && IsBetterQuality(e, quality, series)).Select(e => e.Id));
+            }
+
+            return better;
+        }
+
+        private static QualityModel GetFileQuality(TorrentFileSelection file, QualityModel packQuality)
+        {
+            var quality = QualityParser.ParseQualityName(Path.GetFileNameWithoutExtension(file.RelativePath));
+
+            return quality.Quality == Quality.Unknown ? packQuality : quality;
+        }
+
+        // What was imported from the pack shows what its files really are ("1080p" in the name, 480p in the files)
+        private static QualityModel GetActualQuality(QualityModel quality, List<EpisodeHistory> imports, Series series)
+        {
+            var comparer = new QualityModelComparer(series.QualityProfile.Value);
+
+            return imports.Where(h => h.Quality?.Quality != null)
+                          .Select(h => h.Quality)
+                          .Append(quality)
+                          .Aggregate((lowest, q) => comparer.Compare(q.Quality, lowest.Quality) < 0 ? q : lowest);
+        }
+
+        // Only the quality counts: a custom format in the pack's name may not be in the names of its files, which the import goes by
+        private bool IsBetterQuality(Episode episode, QualityModel quality, Series series)
+        {
+            if (episode.EpisodeFile?.Value is not { } file)
+            {
+                return false;
+            }
+
+            var profile = series.QualityProfile.Value;
+
+            return new QualityModelComparer(profile).Compare(quality, file.Quality) > 0 &&
+                   _upgradableSpecification.QualityCutoffNotMet(profile, file.Quality, quality) &&
+                   _upgradableSpecification.IsUpgradeAllowed(profile, file.Quality, new List<CustomFormat>(), quality, new List<CustomFormat>());
         }
 
         private bool IsMissingOrUpgradable(Episode episode, RemoteEpisode remoteEpisode)

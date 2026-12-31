@@ -140,7 +140,7 @@ namespace NzbDrone.Core.Download.TrackedDownloads
                         : _parsingService.Map(parsedEpisodeInfo, 0, 0, null, 0);
                 }
 
-                var historyItems = WithoutEarlierDownloads(_historyService.FindByDownloadId(downloadItem.DownloadId), downloadItem)
+                var historyItems = ExistingPackGrabs.WithoutEarlierGrabs(WithoutEarlierDownloads(_historyService.FindByDownloadId(downloadItem.DownloadId), downloadItem))
                     .OrderByDescending(h => h.Date)
                     .ToList();
 
@@ -176,6 +176,7 @@ namespace NzbDrone.Core.Download.TrackedDownloads
 
                     if (trackedDownload.RemoteEpisode != null)
                     {
+                        trackedDownload.RemoteEpisode.ExistingPackSince = historyItems.Max(ExistingPackGrabs.GetSince);
                         trackedDownload.RemoteEpisode.Release ??= new ReleaseInfo();
                         trackedDownload.RemoteEpisode.Release.Indexer = trackedDownload.Indexer;
                         trackedDownload.RemoteEpisode.Release.Title = trackedDownload.RemoteEpisode.ParsedEpisodeInfo?.ReleaseTitle;

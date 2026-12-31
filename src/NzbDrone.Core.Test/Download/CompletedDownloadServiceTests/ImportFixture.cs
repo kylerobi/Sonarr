@@ -554,6 +554,32 @@ namespace NzbDrone.Core.Test.Download.CompletedDownloadServiceTests
                   .Verify(v => v.GetFiles(It.IsAny<DownloadClientItem>()), Times.Never());
         }
 
+        [TestCase(true, ImportRejectionReason.NotQualityUpgrade, true)]
+        [TestCase(true, ImportRejectionReason.Sample, false)]
+        [TestCase(false, ImportRejectionReason.NotQualityUpgrade, false)]
+        public void should_be_done_with_an_existing_pack_whose_files_are_not_better_after_all(bool existingPack, ImportRejectionReason reason, bool done)
+        {
+            var since = System.DateTime.UtcNow.AddMinutes(-1);
+            var grab = new EpisodeHistory { EventType = EpisodeHistoryEventType.Grabbed, EpisodeId = 1, Date = since.AddSeconds(1), SourceTitle = "Drone.S01-S02" };
+
+            if (existingPack)
+            {
+                grab.Data[ExistingPackGrabs.SinceKey] = since.ToString("o");
+            }
+
+            Mocker.GetMock<IHistoryService>().Setup(s => s.FindByDownloadId(It.IsAny<string>())).Returns(new List<EpisodeHistory> { grab });
+            Mocker.GetMock<IDownloadedEpisodesImportService>()
+                  .Setup(v => v.ProcessPath(It.IsAny<string>(), It.IsAny<ImportMode>(), It.IsAny<Series>(), It.IsAny<DownloadClientItem>()))
+                  .Returns(new List<ImportResult>
+                  {
+                      new ImportResult(new ImportDecision(new LocalEpisode { Path = @"C:\TestPath\Drone.S01E01.mkv".AsOsAgnostic(), Episodes = new List<Episode> { _episode1 } }, new ImportRejection(reason, "no")), "no")
+                  });
+
+            Subject.Import(_trackedDownload);
+
+            _trackedDownload.State.Should().Be(done ? TrackedDownloadState.Imported : TrackedDownloadState.ImportBlocked);
+        }
+
         [Test]
         public void should_wait_while_files_are_still_downloading()
         {

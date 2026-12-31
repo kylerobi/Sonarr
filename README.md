@@ -45,15 +45,16 @@ Everything else works as it does in Sonarr's `develop` branch (v5), which this f
 
 ### How it handles packs
 
-- **Finds the right files.** It matches episodes by season folder, episode number, absolute number or episode title, even when the torrent's name doesn't list a season.
+- **Finds the right files.** It matches episodes by season folder, episode number, absolute number or episode title, even when the torrent's name doesn't list a season. Anime packs that keep counting across seasons work too, like "S02E33" for the first episode of season 2.
 - **Works on single seasons too.** If you only need part of a season, the rest of its torrent is skipped. This includes packs named after a range of episodes, like "001 ~ 220".
 - **Skips the extras.** OVAs, creditless openings and endings, and trailers are left out, even when you want every episode in the pack. A file is kept if its name gives the season and number of an episode you want.
 - **Imports only finished files.** A file that qBittorrent skipped or has not fully downloaded is never imported, even when the rest of the pack is done. This also applies to folder scans and manual imports.
 - **Files episodes under the right number.** If a file's title or length, or the way its release is numbered, shows it's another episode, it waits in the queue for you to choose the episode instead of being imported under the wrong one. When TheTVDB renumbers episodes you already have, their files move along if the files themselves show they belong to the new number.
 - **Doesn't download an episode twice.** Once an episode is imported, its file is unchecked in other torrents still downloading it, unless it would be an upgrade. This covers single episodes, season packs and multi-season packs.
+- **Starts fresh when you grab a pack again.** If you removed a torrent and it's grabbed again later, only the episodes wanted this time are downloaded, not those from earlier grabs.
 - **Unchecks files, doesn't stop torrents.** The rest of the torrent keeps downloading, and what it already has keeps seeding.
 - **Survives restarts.** It checks your library again after Sonarr or qBittorrent restarts, so nothing is missed in between.
-- **Uses what you already have.** If you want more episodes later, it turns on their files in a pack that's already in qBittorrent before searching for a new release.
+- **Uses what you already have.** Before searching, it takes missing episodes and better quality copies from a multi-season pack that's already in qBittorrent, finished or not. It goes by the quality in each file's name, takes only what's better than the copy you have, and leaves the pack seeding.
 - **Fills the gaps.** Episodes a pack turns out not to have are searched for separately.
 - **Keeps going when it isn't sure.** If it can't match every file to an episode, it unchecks only the ones that are clearly other episodes and downloads the rest.
 - **Avoids mix-ups with sequels.** Automatic searches reject a release that an indexer lists under your show's ID when its title looks like a sequel or spin-off.
@@ -79,7 +80,7 @@ You'll find these in **Settings > Download Clients**, under **Multi-Season Packs
 | Download Wanted Parts of Multi-Season Packs | Turns on automatic grabbing of multi-season packs, partial downloads, and skipping extras and duplicates | On |
 | Multi-Season Pack Preference | How strongly to favor packs over single-season releases | Prefer Fewest Multi-Season Packs |
 | Prefer Multi-Season Packs Over Quality | Picks a pack even when another release has better quality | Off |
-| Use Multi-Season Packs Already Downloading First | Checks the packs you already have before searching | On |
+| Use Multi-Season Packs Already in the Download Client First | Before searching, takes missing episodes and better quality copies from a multi-season pack that's already in the download client, finished or not | On |
 | Uncheck Duplicate Files That Already Started | Unchecks a duplicate episode even if it's partly downloaded. When off, files that already started finish | On |
 | Prefer Season Packs Over Quality | Picks a season pack even when single episodes have better quality | Off |
 | Search Whole Season For One Episode | Searches the season when you need more than one of its episodes | On |

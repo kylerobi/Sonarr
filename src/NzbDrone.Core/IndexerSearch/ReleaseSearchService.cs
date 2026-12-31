@@ -86,7 +86,7 @@ namespace NzbDrone.Core.IndexerSearch
 
             if (!interactiveSearch && _partialPackService.DownloadFromExistingPacks(series, new List<Episode> { episode }).Any())
             {
-                _logger.Debug("Episode is downloaded from a pack already in the download client, not searching");
+                _logger.Debug("Episode is taken from a pack already in the download client, not searching");
                 return new List<DownloadDecision>();
             }
 
@@ -224,7 +224,7 @@ namespace NzbDrone.Core.IndexerSearch
 
                     if (!episodes.Any(e => !e.HasFile && (e.Monitored || !monitoredOnly)))
                     {
-                        _logger.Debug("Every missing episode of season {0} is downloaded from a pack already in the download client, not searching", seasonNumber);
+                        _logger.Debug("No episode of season {0} is missing apart from those taken from a pack already in the download client, not searching", seasonNumber);
                         return new List<DownloadDecision>();
                     }
                 }

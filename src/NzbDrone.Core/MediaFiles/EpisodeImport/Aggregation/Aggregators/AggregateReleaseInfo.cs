@@ -1,6 +1,7 @@
 using System.Linq;
 using NzbDrone.Common.Extensions;
 using NzbDrone.Core.Download;
+using NzbDrone.Core.Download.PartialPacks;
 using NzbDrone.Core.History;
 using NzbDrone.Core.Parser.Model;
 
@@ -24,7 +25,7 @@ namespace NzbDrone.Core.MediaFiles.EpisodeImport.Aggregation.Aggregators
                 return localEpisode;
             }
 
-            var grabbedHistories = _historyService.FindByDownloadId(downloadClientItem.DownloadId)
+            var grabbedHistories = ExistingPackGrabs.WithoutEarlierGrabs(_historyService.FindByDownloadId(downloadClientItem.DownloadId))
                 .Where(h => h.EventType == EpisodeHistoryEventType.Grabbed)
                 .ToList();
 

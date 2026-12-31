@@ -31,6 +31,11 @@ namespace NzbDrone.Core.Parser.Model
         /// so only its OVAs, openings and other extras are turned off.
         /// </summary>
         public bool SkipPackExtras { get; set; }
+
+        /// <summary>
+        /// Set when the episodes are taken from a pack that is still in the download client and that Sonarr was done with.
+        /// </summary>
+        public DateTime? ExistingPackSince { get; set; }
         public bool EpisodeRequested { get; set; }
         public bool DownloadAllowed { get; set; }
         public TorrentSeedConfiguration SeedConfiguration { get; set; }

@@ -73,6 +73,14 @@ namespace NzbDrone.Core.Download
             _logger = logger;
         }
 
+        private static readonly HashSet<ImportRejectionReason> NotUpgradeReasons = new()
+        {
+            ImportRejectionReason.NotQualityUpgrade,
+            ImportRejectionReason.NotRevisionUpgrade,
+            ImportRejectionReason.NotCustomFormatUpgrade,
+            ImportRejectionReason.NotCustomFormatUpgradeAfterRename
+        };
+
         public void Check(TrackedDownload trackedDownload)
         {
             if (trackedDownload.DownloadItem.Status != DownloadItemStatus.Completed)
@@ -201,6 +209,11 @@ namespace NzbDrone.Core.Download
                 return;
             }
 
+            if (FinishExistingPack(trackedDownload, importResults))
+            {
+                return;
+            }
+
             if (importResults.Count == 1)
             {
                 var firstResult = importResults.First();
@@ -311,6 +324,48 @@ namespace NzbDrone.Core.Download
 
             _logger.Debug("Not all episodes have been imported for the release '{0}'", trackedDownload.DownloadItem.Title);
             return false;
+        }
+
+        // More was taken from a pack that was already done, because its name promised better quality than its files turned out to have.
+        // Nobody has to act on that: the present files are kept, and the pack is done again instead of being stuck in the queue.
+        private bool FinishExistingPack(TrackedDownload trackedDownload, List<ImportResult> importResults)
+        {
+            var historyItems = _historyService.FindByDownloadId(trackedDownload.DownloadItem.DownloadId);
+            var grabs = ExistingPackGrabs.WithoutEarlierGrabs(historyItems).Where(h => h.EventType == EpisodeHistoryEventType.Grabbed).ToList();
+            var since = grabs.Max(ExistingPackGrabs.GetSince);
+
+            if (since == null)
+            {
+                return false;
+            }
+
+            var importedIds = historyItems.Where(h => h.EventType == EpisodeHistoryEventType.DownloadFolderImported && h.Date >= since.Value)
+                                          .Select(h => h.EpisodeId)
+                                          .ToHashSet();
+
+            var notUpgradeIds = importResults.Where(r => r.ImportDecision.LocalEpisode != null &&
+                                                         r.ImportDecision.Rejections.Any() &&
+                                                         r.ImportDecision.Rejections.All(j => NotUpgradeReasons.Contains(j.Reason)))
+                                             .SelectMany(r => r.ImportDecision.LocalEpisode.Episodes)
+                                             .Select(e => e.Id)
+                                             .ToHashSet();
+
+            var expectedIds = trackedDownload.RemoteEpisode.Episodes.Select(e => e.Id).ToList();
+
+            if (!expectedIds.All(id => importedIds.Contains(id) || notUpgradeIds.Contains(id)))
+            {
+                return false;
+            }
+
+            _logger.Info("{0} episode(s) in {1} aren't better than the present files after all, keeping those", expectedIds.Count(id => !importedIds.Contains(id)), trackedDownload.DownloadItem.Title);
+
+            var episodes = _episodeService.GetEpisodes(expectedIds);
+            var files = _mediaFileService.GetFiles(episodes.Select(e => e.EpisodeFileId).Where(i => i > 0).Distinct());
+
+            trackedDownload.State = TrackedDownloadState.Imported;
+            _eventAggregator.PublishEvent(new DownloadCompletedEvent(trackedDownload, trackedDownload.RemoteEpisode.Series, trackedDownload.RemoteEpisode.Episodes, files, new GrabbedReleaseInfo(grabs)));
+
+            return true;
         }
 
         private bool ProcessRejectedDownloadClientFiles(TrackedDownload trackedDownload)

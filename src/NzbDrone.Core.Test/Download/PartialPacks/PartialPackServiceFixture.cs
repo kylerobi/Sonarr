@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using FizzWare.NBuilder;
@@ -5,11 +6,13 @@ using FluentAssertions;
 using Moq;
 using NUnit.Framework;
 using NzbDrone.Core.Configuration;
+using NzbDrone.Core.CustomFormats;
 using NzbDrone.Core.Datastore;
 using NzbDrone.Core.DecisionEngine;
 using NzbDrone.Core.DecisionEngine.Specifications;
 using NzbDrone.Core.Download;
 using NzbDrone.Core.Download.Clients;
+using NzbDrone.Core.Download.History;
 using NzbDrone.Core.Download.PartialPacks;
 using NzbDrone.Core.Download.TrackedDownloads;
 using NzbDrone.Core.History;
@@ -19,6 +22,7 @@ using NzbDrone.Core.IndexerSearch.Definitions;
 using NzbDrone.Core.MediaFiles;
 using NzbDrone.Core.Messaging.Commands;
 using NzbDrone.Core.Messaging.Events;
+using NzbDrone.Core.Parser;
 using NzbDrone.Core.Parser.Model;
 using NzbDrone.Core.Profiles.Qualities;
 using NzbDrone.Core.Qualities;
@@ -434,6 +438,202 @@ namespace NzbDrone.Core.Test.Download.PartialPacks
                   .Verify(c => c.GetBySeries(It.IsAny<int>(), It.IsAny<NzbDrone.Core.History.EpisodeHistoryEventType?>()), Times.Never());
         }
 
+        // A finished pack (seasons 1 and 2, 1080p) with episodes 1-3 in it that were grabbed, and 4-6 that weren't.
+        // Every episode has an SDTV file, except the missing ones.
+        private List<EpisodeHistory> GivenFinishedPack(params int[] missing)
+        {
+            const string title = "Series.S01-S02.1080p.WEB-DL.x264-GRP";
+            var profile = new QualityProfile { UpgradeAllowed = true, Cutoff = Quality.WEBDL1080p.Id, Items = Qualities.QualityFixture.GetDefaultQualities() };
+
+            _remoteEpisode.Series.QualityProfile = new LazyLoaded<QualityProfile>(profile);
+            _remoteEpisode.ParsedEpisodeInfo = NzbDrone.Core.Parser.Parser.ParseTitle(title);
+
+            foreach (var episode in _remoteEpisode.Episodes.Where(e => !missing.Contains(e.Id)))
+            {
+                GivenFile(episode, Quality.SDTV);
+            }
+
+            var history = Enumerable.Range(1, 3).Select(i => new EpisodeHistory
+            {
+                EventType = EpisodeHistoryEventType.Grabbed,
+                EpisodeId = i,
+                DownloadId = "HASH",
+                SourceTitle = title,
+                Date = DateTime.UtcNow.AddDays(-2),
+                Quality = new QualityModel(Quality.WEBDL1080p),
+                Data = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { { "releaseType", "MultiSeasonPack" } }
+            }).ToList();
+
+            _files.ForEach(f => f.Progress = 1);
+
+            Mocker.SetConstant<IUpgradableSpecification>(Mocker.Resolve<UpgradableSpecification>());
+            Mocker.GetMock<IConfigService>().SetupGet(c => c.ReuseMultiSeasonPacks).Returns(true);
+            Mocker.GetMock<IHistoryService>().Setup(h => h.GetBySeries(1, EpisodeHistoryEventType.Grabbed)).Returns(() => history.Where(h => h.EventType == EpisodeHistoryEventType.Grabbed).ToList());
+            Mocker.GetMock<IHistoryService>().Setup(h => h.FindByDownloadId("HASH")).Returns(history);
+            Mocker.GetMock<IDownloadHistoryService>().Setup(h => h.GetLatestDownloadHistoryItem("HASH"))
+                  .Returns(new DownloadHistory { EventType = DownloadHistoryEventType.DownloadImported, Protocol = DownloadProtocol.Torrent, DownloadClientId = 5, Release = new ReleaseInfo { Title = title } });
+            Mocker.GetMock<IParsingService>().Setup(p => p.Map(It.IsAny<ParsedEpisodeInfo>(), It.IsAny<Series>())).Returns(() => new RemoteEpisode
+            {
+                Series = _remoteEpisode.Series,
+                Episodes = _remoteEpisode.Episodes.ToList(),
+                ParsedEpisodeInfo = _remoteEpisode.ParsedEpisodeInfo
+            });
+            Mocker.GetMock<IProvideDownloadClient>().Setup(c => c.Get(5)).Returns(_downloadClient.Object);
+            Mocker.GetMock<ICustomFormatCalculationService>().Setup(c => c.ParseCustomFormat(It.IsAny<RemoteEpisode>(), It.IsAny<long>())).Returns(new List<CustomFormat>());
+            _downloadClient.SetupGet(c => c.Definition).Returns(new DownloadClientDefinition { Id = 5, Name = "qbit" });
+            _downloadClient.Setup(c => c.GetItems()).Returns(new List<DownloadClientItem>());
+
+            // File 0 is episode 1, file 1 is episode 2, ...
+            Mocker.GetMock<IPackFileSelector>()
+                  .Setup(s => s.Select(It.IsAny<Series>(), It.IsAny<IReadOnlyCollection<int>>(), It.IsAny<List<TorrentFileSelection>>()))
+                  .Returns((Series s, IReadOnlyCollection<int> ids, List<TorrentFileSelection> files) =>
+                  {
+                      var result = new PackFileSelectionResult();
+
+                      result.WantedFiles.UnionWith(files.Select(f => f.Index).Where(i => ids.Contains(i + 1)));
+                      result.CoveredEpisodeIds.UnionWith(result.WantedFiles.Select(i => i + 1));
+                      result.Matched = result.WantedFiles.Any();
+
+                      return result;
+                  });
+
+            return history;
+        }
+
+        private void GivenFile(Episode episode, Quality quality)
+        {
+            episode.EpisodeFileId = episode.Id;
+            episode.EpisodeFile = new LazyLoaded<EpisodeFile>(new EpisodeFile { Id = episode.Id, Quality = new QualityModel(quality) });
+        }
+
+        private List<int> TakenFromPack()
+        {
+            return Subject.DownloadFromExistingPacks(_remoteEpisode.Series, _remoteEpisode.Episodes).Select(e => e.Id).ToList();
+        }
+
+        [Test]
+        public void should_take_better_copies_and_missing_episodes_from_a_finished_pack()
+        {
+            GivenFinishedPack(3, 6);
+            GivenFile(_remoteEpisode.Episodes[4], Quality.WEBDL1080p);
+            _files.Skip(3).ToList().ForEach(f => (f.Wanted, f.Progress) = (false, 0));
+
+            TakenFromPack().Should().BeEquivalentTo(new[] { 1, 2, 3, 4, 6 });
+
+            _downloadClient.Verify(c => c.SetTorrentFilesWanted("HASH", It.Is<IReadOnlyCollection<int>>(l => l.SequenceEqual(new[] { 3, 5 })), true), Times.Once());
+            Mocker.GetMock<IEventAggregator>().Verify(e => e.PublishEvent(It.Is<EpisodeGrabbedEvent>(g => g.DownloadId == "HASH" && g.Episode.ExistingPackSince != null)), Times.Once());
+        }
+
+        [Test]
+        public void should_not_take_an_episode_again_that_was_imported_from_the_pack()
+        {
+            var history = GivenFinishedPack(2);
+
+            history.AddRange(new[] { 1, 2 }.Select(id => new EpisodeHistory { EventType = EpisodeHistoryEventType.DownloadFolderImported, EpisodeId = id, DownloadId = "HASH", Quality = new QualityModel(Quality.WEBDL1080p) }));
+
+            TakenFromPack().Should().BeEquivalentTo(new[] { 3, 4, 5, 6 });
+        }
+
+        [Test]
+        public void should_go_by_the_quality_the_files_of_the_pack_turned_out_to_have()
+        {
+            var history = GivenFinishedPack();
+            GivenFile(_remoteEpisode.Episodes[4], Quality.HDTV720p);
+
+            history.Add(new EpisodeHistory { EventType = EpisodeHistoryEventType.DownloadFolderImported, EpisodeId = 1, DownloadId = "HASH", Quality = new QualityModel(Quality.WEBDL480p) });
+
+            TakenFromPack().Should().BeEquivalentTo(new[] { 2, 3, 4, 6 });
+        }
+
+        [Test]
+        public void should_go_by_the_quality_in_the_names_of_the_files()
+        {
+            var history = GivenFinishedPack();
+            GivenFile(_remoteEpisode.Episodes[1], Quality.HDTV720p);
+            GivenFile(_remoteEpisode.Episodes[4], Quality.HDTV720p);
+
+            // Episodes 1-3 are 480p in a pack named 1080p, and an imported 480p file says nothing about the 1080p ones
+            _files.ForEach(f => f.RelativePath = $"Series.S0{(f.Index < 3 ? 1 : 2)}E0{f.Index + 1}.{(f.Index < 3 ? "480p" : "1080p")}.WEB-DL.mkv");
+            history.Add(new EpisodeHistory { EventType = EpisodeHistoryEventType.DownloadFolderImported, EpisodeId = 1, DownloadId = "HASH", Quality = new QualityModel(Quality.WEBDL480p) });
+
+            TakenFromPack().Should().BeEquivalentTo(new[] { 3, 4, 5, 6 });
+        }
+
+        [Test]
+        public void should_try_a_file_that_was_never_imported_only_once()
+        {
+            var history = GivenFinishedPack();
+
+            history[0].Data[ExistingPackGrabs.SinceKey] = DateTime.UtcNow.AddDays(-2).ToString("o");
+
+            TakenFromPack().Should().BeEquivalentTo(new[] { 2, 3, 4, 5, 6 });
+        }
+
+        [Test]
+        public void should_not_turn_on_files_again_that_the_pack_was_grabbed_for_and_someone_turned_off()
+        {
+            GivenFinishedPack(1);
+            _files[0].Wanted = false;
+            _files[1].Progress = 0.5;
+
+            TakenFromPack().Should().BeEquivalentTo(new[] { 3, 4, 5, 6 });
+        }
+
+        [TestCase(TrackedDownloadState.Downloading)]
+        [TestCase(TrackedDownloadState.ImportPending)]
+        [TestCase(TrackedDownloadState.ImportBlocked)]
+        public void should_leave_grabbed_episodes_to_the_import_while_the_pack_is_in_the_queue(TrackedDownloadState state)
+        {
+            GivenFinishedPack(1);
+            Mocker.GetMock<ITrackedDownloadService>().Setup(t => t.Find("HASH")).Returns(new TrackedDownload { State = state });
+
+            TakenFromPack().Should().BeEquivalentTo(new[] { 4, 5, 6 });
+
+            Mocker.GetMock<IEventAggregator>().Verify(e => e.PublishEvent(It.Is<EpisodeGrabbedEvent>(g => g.Episode.ExistingPackSince == null)), Times.Once());
+        }
+
+        [Test]
+        public void should_leave_grabbed_episodes_alone_when_the_pack_is_not_tracked_yet_after_a_restart()
+        {
+            GivenFinishedPack(1);
+            _downloadClient.Setup(c => c.GetItems()).Returns(new List<DownloadClientItem> { new DownloadClientItem { DownloadId = "hash" } });
+
+            TakenFromPack().Should().BeEquivalentTo(new[] { 4, 5, 6 });
+        }
+
+        [Test]
+        public void should_only_take_missing_episodes_when_upgrades_are_not_allowed()
+        {
+            GivenFinishedPack(6);
+            _remoteEpisode.Series.QualityProfile.Value.UpgradeAllowed = false;
+
+            TakenFromPack().Should().BeEquivalentTo(new[] { 6 });
+        }
+
+        [Test]
+        public void should_search_when_the_pack_is_not_in_the_download_client_anymore()
+        {
+            GivenFinishedPack(6);
+            _downloadClient.Setup(c => c.GetTorrentFileSelection("HASH")).Throws(new Exception("gone"));
+
+            TakenFromPack().Should().BeEmpty();
+        }
+
+        [Test]
+        public void should_only_expect_what_was_taken_last_from_a_finished_pack()
+        {
+            var since = DateTime.UtcNow;
+            var old = new EpisodeHistory { EventType = EpisodeHistoryEventType.Grabbed, EpisodeId = 1, Date = since.AddDays(-1) };
+            var imported = new EpisodeHistory { EventType = EpisodeHistoryEventType.DownloadFolderImported, EpisodeId = 1, Date = since.AddHours(-1) };
+            var taken = new EpisodeHistory { EventType = EpisodeHistoryEventType.Grabbed, EpisodeId = 2, Date = since.AddMilliseconds(5) };
+
+            ExistingPackGrabs.WithoutEarlierGrabs(new[] { old, imported }).Should().HaveCount(2);
+
+            taken.Data[ExistingPackGrabs.SinceKey] = since.ToString("o");
+
+            ExistingPackGrabs.WithoutEarlierGrabs(new[] { old, imported, taken }).Should().Equal(imported, taken);
+        }
+
         [Test]
         public void should_only_turn_on_files_of_a_pack_that_is_already_downloading_other_episodes()
         {
@@ -522,6 +722,20 @@ namespace NzbDrone.Core.Test.Download.PartialPacks
             Subject.Handle(new TrackedDownloadRefreshedEvent(new List<TrackedDownload> { trackedDownload }));
 
             trackedDownload.RemoteEpisode.Episodes.Select(e => e.Id).Should().BeEquivalentTo(new[] { 1, 4, 5, 6 });
+        }
+
+        [Test]
+        public void should_only_expect_what_was_taken_from_a_finished_pack_whose_files_are_all_on()
+        {
+            var trackedDownload = GivenTrackedPack(1, 2, 3, 4, 5, 6);
+            var expected = trackedDownload.RemoteEpisode.Episodes.Select(e => e.Id).ToList();
+
+            trackedDownload.RemoteEpisode.ExistingPackSince = DateTime.UtcNow;
+
+            Subject.Handle(new TrackedDownloadRefreshedEvent(new List<TrackedDownload> { trackedDownload }));
+
+            expected.Count.Should().BeLessThan(6);
+            trackedDownload.RemoteEpisode.Episodes.Select(e => e.Id).Should().BeEquivalentTo(expected);
         }
 
         [Test]
